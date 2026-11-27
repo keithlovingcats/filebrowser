@@ -123,6 +123,7 @@ import ShareInfo from "./ShareInfo.vue";
 import FileList from "./FileListing.vue";
 import Archive from "./Archive.vue";
 import Unarchive from "./Unarchive.vue";
+import MergeParts from "./MergeParts.vue";
 import OfficeDebug from "./OfficeDebug.vue";
 import ThreeJSControls from "./ThreeJSControls.vue";
 import ActivityEventDetails from "./ActivityEventDetails.vue";
@@ -186,6 +187,7 @@ export default {
     FileList,
     Archive,
     Unarchive,
+    MergeParts,
     OfficeDebug,
     ThreeJSControls,
     ActivityEventDetails,
@@ -464,6 +466,8 @@ export default {
           return this.$t("prompts.archive");
         case "unarchive":
           return this.$t("prompts.unarchive");
+        case "mergeparts":
+          return this.$t("mergeParts.title");
         case "threejscontrols":
           return this.$t("threejs.controls");
         case "activityeventdetails":

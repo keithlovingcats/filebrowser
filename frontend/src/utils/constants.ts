@@ -89,6 +89,8 @@ export interface Tool {
   icon: string;
   path: string;
   component: string;
+  /** Only admins can see or open this tool, regardless of tool-access settings. */
+  adminOnly?: boolean;
 }
 
 // Translated on every call, so the names follow the current locale
@@ -140,6 +142,15 @@ const getTools = (): Tool[] => [
     icon: "monitoring",
     path: "/tools/activityViewer",
     component: "ActivityViewer",
+  },
+  {
+    id: "relayDownload",
+    name: i18n.global.t("tools.relayDownload.name"),
+    description: i18n.global.t("tools.relayDownload.description"),
+    icon: "cloud_download",
+    path: "/tools/relayDownload",
+    component: "RelayDownload",
+    adminOnly: true,
   },
 ];
 

@@ -9,6 +9,7 @@
 // - /api/office/ -> office.js
 // - /api/wopi/ -> wopi.js
 // - /api/media/ -> media.ts
+// - /api/relay/ -> relay.js (staged part downloads)
 // - /public/api/* -> public functions in respective files (e.g., resourcesApi.fetchFilesPublic)
 
 import * as accessApi from "./access.js";
@@ -22,6 +23,7 @@ import * as toolsApi from "./tools.js";
 import * as usersApi from "./users.js";
 import * as wopiApi from "./wopi.js";
 import * as quotasApi from "./quotas.js";
+import * as relayApi from "./relay.js";
 
 export {
     accessApi,
@@ -29,6 +31,7 @@ export {
     mediaApi,
     officeApi,
     quotasApi,
+    relayApi,
     resourcesApi,
     settingsApi,
     shareApi,

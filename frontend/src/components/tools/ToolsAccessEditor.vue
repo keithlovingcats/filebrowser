@@ -107,7 +107,8 @@ export default {
       return classes;
     },
     catalog() {
-      return tools();
+      // Admin-only tools are not governed by access policies, so hide them here.
+      return tools().filter((tool) => !tool.adminOnly);
     },
     displayEntries() {
       if (this.isDefaultsMode) {

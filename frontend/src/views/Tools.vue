@@ -71,6 +71,7 @@ export default {
     FileWatcher: createAsyncComponent(() => import('@/views/tools/FileWatcher.vue')),
     AdvancedSearch: createAsyncComponent(() => import('@/views/tools/AdvancedSearch.vue')),
     ActivityViewer: createAsyncComponent(() => import('@/views/tools/ActivityViewer.vue')),
+    RelayDownload: createAsyncComponent(() => import('@/views/tools/RelayDownload.vue')),
   },
   computed: {
     tools() {

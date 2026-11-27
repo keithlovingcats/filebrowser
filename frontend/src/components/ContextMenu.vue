@@ -157,6 +157,11 @@ const props = withDefaults(
 
 defineOptions({ inheritAttrs: false });
 
+// Part files produced by the staged download tool end in .partNNNN (FR-20).
+function isPartFileName(name?: string): boolean {
+  return !!name && /\.part\d{4}$/i.test(name);
+}
+
 function isArchivePath(pathOrName?: string): boolean {
   if (!pathOrName || typeof pathOrName !== "string") return false;
   const lower = pathOrName.toLowerCase();
@@ -299,6 +304,18 @@ const showUnarchive = computed(() => {
   if (selectedCount.value !== 1) return false;
   const item = firstSelected.value;
   return !!item && isArchivePath(item.path || item.from || item.name);
+});
+
+// "Merge parts" appears only when every selected item is a part file (FR-20).
+const showMergeParts = computed(() => {
+  if (limitedOptions.value || getters.isShare()) return false;
+  if (!permissions.value.create || !permissions.value.download) return false;
+  if (providedItems.value.length === 0) return false;
+  return providedItems.value.every((item) => {
+    if (item.isDir) return false;
+    const path = item.path || item.from || item.name || "";
+    return isPartFileName(item.name || path.slice(path.lastIndexOf("/") + 1));
+  });
 });
 
 const showArchive = computed(() => {
@@ -718,6 +735,20 @@ function showArchivePrompt() {
   });
 }
 
+function showMergePartsPrompt() {
+  mutations.closeTopPrompt();
+  mutations.showPrompt({
+    name: "mergeParts",
+    props: {
+      items: providedItems.value.map((item) => ({
+        path: item.path || (item as MenuItem).from,
+        source: item.source || state.req.source,
+        name: item.name,
+      })),
+    },
+  });
+}
+
 function showUnarchivePrompt(item: MenuItem | ReqObject | null = firstSelected.value) {
   mutations.closeTopPrompt();
   if (!item) return;
@@ -801,6 +832,7 @@ const mainActions = computed<MenuAction[]>(() => {
   addAction(list, showDownload.value, "download", "file_download", t("general.download"), startDownload);
   addAction(list, showSendToApp.value, "send-to-app", "ios_share", t("buttons.sendToApp"), sendToApp);
   addAction(list, showUnarchive.value, "unarchive", "unarchive", t("prompts.unarchive"), showUnarchivePrompt);
+  addAction(list, showMergeParts.value, "merge-parts", "unarchive", t("mergeParts.title"), showMergePartsPrompt);
   addAction(list, showShareAction.value, "share", "share", t("general.share"), showSharePrompt);
   addAction(list,
     showPinAction.value,

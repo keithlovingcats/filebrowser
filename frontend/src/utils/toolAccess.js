@@ -25,6 +25,10 @@ export function resolveHasToolAccess(toolId, {
   if (isAdmin) {
     return true;
   }
+  // Admin-only tools stay hidden from everyone else, whatever the policy says.
+  if (catalogToolById(toolId)?.adminOnly) {
+    return false;
+  }
   const policyItem = policyItemFor(toolId, policyItems);
   if (policyItem?.enforced) {
     return !!policyItem.enabled;
