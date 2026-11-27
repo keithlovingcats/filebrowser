@@ -2,11 +2,13 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/gtsteffaniak/filebrowser/backend/internal/activity"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/adapters/fs/files"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/auth"
+	"github.com/gtsteffaniak/filebrowser/backend/internal/relay"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/state"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/transcoding"
 	"github.com/gtsteffaniak/filebrowser/backend/pkg/indexing"
@@ -53,6 +55,12 @@ func WireServicesWithContext(ctx context.Context, store *state.Store) (*App, err
 	// Exported so the web layer (and shutdown) can reach it without threading
 	// it through StartHttp's Deps.
 	transcoding.SetDefault(transcodeMgr)
+
+	// Relay (staged part downloads): restores any persisted task and starts its
+	// progress worker. Shutdown is handled in cmd/root.go like the transcoder.
+	if err := relay.Init(ctx); err != nil {
+		return nil, fmt.Errorf("relay init: %w", err)
+	}
 
 	return &App{
 		Store: store,

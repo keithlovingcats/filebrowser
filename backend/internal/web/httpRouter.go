@@ -168,6 +168,19 @@ func configureHTTPRouter(router, api, publicRoutes, publicApi *http.ServeMux) {
 	api.HandleFunc("GET /tools/activity/export", withUser(withToolAccess(users.ToolActivityViewer)(ExportHandler)))
 
 	// ========================================
+	// Relay Routes - /api/relay/ (staged part downloads, admin-only)
+	// ========================================
+	api.HandleFunc("POST /relay/start", withAdmin(relayStartHandler))
+	api.HandleFunc("POST /relay/next", withAdmin(relayNextHandler))
+	api.HandleFunc("POST /relay/confirm", withAdmin(relayConfirmHandler))
+	api.HandleFunc("POST /relay/retry", withAdmin(relayRetryHandler))
+	api.HandleFunc("POST /relay/url", withAdmin(relayURLHandler))
+	api.HandleFunc("POST /relay/cancel", withAdmin(relayCancelHandler))
+	api.HandleFunc("GET /relay/status", withAdmin(relayStatusHandler))
+	api.HandleFunc("POST /relay/merge", withUser(relayMergeHandler))
+	api.HandleFunc("GET /relay/merge/status", withUser(relayMergeStatusHandler))
+
+	// ========================================
 	// Media Routes - /api/media/ (with public routes)
 	// ========================================
 	api.HandleFunc("GET /media/subtitles", withTimeout(time60s, withUserHelper(subtitlesHandler)))

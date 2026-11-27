@@ -14,6 +14,7 @@ import (
 	"github.com/gtsteffaniak/filebrowser/backend/internal/app"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/icons"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/preview"
+	"github.com/gtsteffaniak/filebrowser/backend/internal/relay"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/state"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/transcoding"
 	"github.com/gtsteffaniak/filebrowser/backend/internal/utils"
@@ -160,6 +161,16 @@ func StartFilebrowser() {
 		cancel() // Trigger context cancellation
 	case <-done:
 		logger.Info("Server stopped unexpectedly. Shutting down...")
+	}
+
+	// Stop the relay download before the index database closes; it may be
+	// mid-refresh and its .tmp is kept for resume on the next start.
+	if relayMgr := relay.Default(); relayMgr != nil {
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		if err := relayMgr.Close(shutdownCtx); err != nil {
+			logger.Warningf("relay shutdown: %v", err)
+		}
+		shutdownCancel()
 	}
 
 	// Stop all indexing scanners before closing the database
