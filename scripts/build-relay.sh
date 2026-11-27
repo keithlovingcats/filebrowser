@@ -29,7 +29,6 @@ LDFLAGS="-s -w \
   -X github.com/gtsteffaniak/filebrowser/backend/internal/version.CommitSHA=${COMMIT}"
 
 mkdir -p "$OUT"
-rm -f "$OUT"/filebrowser-* "$OUT"/SHA256SUMS
 
 for target in $TARGETS; do
   os="${target%/*}"
@@ -40,9 +39,10 @@ for target in $TARGETS; do
   # Match goreleaser's flat naming: no arch suffix for amd64.
   [ "$arch" = "amd64" ] && name="filebrowser-${os}"
   echo "==> building ${target} -> ${OUT}/${name}${ext}"
+  rm -f "$OUT/${name}${ext}"   # only this target; other architectures are kept
   (cd backend && CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -tags analytics -ldflags "$LDFLAGS" -o "../${OUT}/${name}${ext}" .)
 done
 
 echo "==> checksums"
-(cd "$OUT" && shasum -a 256 filebrowser-* > SHA256SUMS && cat SHA256SUMS)
+(cd "$OUT" && shasum -a 256 $(ls filebrowser-* | grep -v '\.tar$') > SHA256SUMS && cat SHA256SUMS)
 echo "==> done: ${VERSION} (${COMMIT})"

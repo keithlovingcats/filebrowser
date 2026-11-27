@@ -8,6 +8,9 @@ backend/filebrowser.sqlite*
 **.key
 backend/tmp
 backend/dist
+# prebuilt relay binaries copied by _docker/Dockerfile.relay
+!backend/dist/relay/filebrowser-linux
+!backend/dist/relay/filebrowser-linux-arm64
 backend/backend*
 backend/vendor/**
 backend/internal/web/dist/*

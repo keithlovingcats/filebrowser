@@ -76,3 +76,8 @@ backend/custom.css
 # Runtime cache directories created by tests/application
 backend/preview/heic/
 backend/preview/thumbnails/
+
+# relay fork: runtime state created by run.sh / run.ps1
+/data/
+/files/
+/run/

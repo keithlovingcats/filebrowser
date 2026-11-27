@@ -24,6 +24,8 @@ cd backend && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -tags ana
 
 ## 2. VPS 部署
 
+最省事的方式是 Docker：本机 `./run.sh save` 导出 `backend/dist/relay/filebrowser-relay-linux-amd64.tar`，拷到服务器后 `docker load -i` 得到 `filebrowser-relay:linux-amd64` 镜像，再用 `_docker/docker-compose.relay.yaml` 启动（`PORT`、`DATA_DIR`、`FILES_DIR` 三个环境变量可改）。下面是直接替换二进制的做法，适合已经裸机运行原版 filebrowser 的情况。
+
 假设 VPS 上已经跑着原版 filebrowser，反向代理把 HTTPS 转到它的端口。
 
 1. **备份**：二进制、数据库、配置全部复制一份，回滚时就靠它。

@@ -1,0 +1,24 @@
+# Container for the relay fork, built from _docker/Dockerfile.relay.
+# `./run.sh` and `.\run.ps1 -Docker` start the same container with plain
+# `docker run`; this file is the optional compose equivalent:
+#
+#   PORT=8080 BIND=127.0.0.1 DATA_DIR=/path/to/state FILES_DIR=/path/to/files \
+#     docker compose -f _docker/docker-compose.relay.yaml -p filebrowser-relay up -d
+# (run.sh / run.ps1 do the same with plain `docker run`; compose is optional.)
+#
+# Mounts (add your own for extra sources; keep the same paths as config.yaml):
+#   DATA_DIR   -> /home/filebrowser/data   database, config.yaml, cache
+#   FILES_DIR  -> /srv/files                the default source
+# The container runs as uid 1000: on Linux hosts make sure those directories
+# are writable by uid 1000 (or adjust `user:` below).
+services:
+  filebrowser:
+    image: filebrowser-relay:linux-amd64
+    container_name: filebrowser-relay
+    platform: linux/amd64
+    ports:
+      - "${BIND:-127.0.0.1}:${PORT:-8080}:80"
+    volumes:
+      - ${DATA_DIR:-../data}:/home/filebrowser/data
+      - ${FILES_DIR:-../files}:/srv/files
+    restart: unless-stopped

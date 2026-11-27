@@ -1,0 +1,37 @@
+# syntax=docker/dockerfile:1.4
+# Image for the relay fork.
+#
+# Unlike the upstream multi-stage Dockerfile, nothing is compiled here: the
+# binary is cross-compiled on the build host by scripts/build-relay.sh and only
+# copied in. That keeps `docker build --platform linux/amd64` fast and reliable
+# even on an arm64 Mac, because no Go or npm step has to run under emulation.
+# The runtime stage mirrors _docker/Dockerfile (ffmpeg, non-root user, paths).
+#
+#   docker build --platform linux/amd64 -f _docker/Dockerfile.relay \
+#     --build-arg BINARY=filebrowser-linux -t filebrowser-relay:linux-amd64 .
+#   (./run.sh does this for you)
+FROM gtstef/ffmpeg:9.1 AS ffmpeg
+FROM alpine:latest
+
+# Prebuilt artifact from backend/dist/relay (filebrowser-linux or filebrowser-linux-arm64).
+ARG BINARY=filebrowser-linux
+
+COPY --from=ffmpeg [ "/ffmpeg", "/ffprobe", "/usr/local/bin/" ]
+ENV FILEBROWSER_FFMPEG_PATH="/usr/local/bin/" \
+    FILEBROWSER_DATABASE_PATH="/home/filebrowser/data/database.sqlite" \
+    FILEBROWSER_CONFIG="/home/filebrowser/data/config.yaml" \
+    PATH="$PATH:/home/filebrowser"
+RUN apk --no-cache add ca-certificates mailcap tzdata curl \
+    && adduser -D -s /bin/true -u 1000 filebrowser
+USER filebrowser
+WORKDIR /home/filebrowser
+COPY --chown=filebrowser:1000 backend/dist/relay/${BINARY} ./filebrowser
+
+## sanity check: the binary must run in this image's architecture
+RUN [ "filebrowser", "version" ]
+
+# exposing default port for auto discovery.
+EXPOSE 80
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+  CMD curl -f http://localhost:80/api/health || exit 1
+ENTRYPOINT [ "./filebrowser" ]
