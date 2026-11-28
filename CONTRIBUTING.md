@@ -28,13 +28,15 @@ cd filebrowser
 # 2. Initial setup - installs dependencies and creates test config
 make setup
 
-# 3. Run in development mode with hot-reloading
-make dev
+# 3. Build and run locally (no Docker)
+make run
 ```
 
-`make setup` installs all dependencies and creates a test configuration file.
-`make dev` runs the development server and Air together, so frontend and backend changes reload automatically.
-`make run` builds the frontend and starts the server once. Note: changes require ctrl+c and re-run.
+`make setup` installs all dependencies. `make run` builds the frontend and the
+backend and starts the server in the foreground on http://127.0.0.1:8088 (config and
+data in `~/filebrowser-local`, generated on the first run). Changes require ctrl+c
+and re-run; `make help` lists the variables (`RUN_PORT`, `RUN_CONFIG`,
+`RUN_SKIP_BUILD=1` to restart without rebuilding).
 
 ## Project Architecture
 
@@ -60,7 +62,7 @@ make dev
 
 ### Essential Commands
 ```bash
-make dev             # Start development server with hot-reloading
+make run            # Build and run locally (no Docker)
 make test            # Run all tests
 make lint            # Check code quality
 make check-all       # Lint + tests
@@ -190,7 +192,7 @@ Always verify if the change you're about to submit exists already in one of the 
 
 1. Fork and create a feature branch from the matching `dev/vX.X.X` branch.
 2. Make your changes following the code standards.
-3. Run `make setup` and `make dev` to build and run with your changes. Supports hot-reloading frontend and backend changes.
+3. Run `make setup` and `make run` to build and run with your changes (changes require ctrl+c and re-run).
 4. When ready, run `make check-all` to verify linting, tests, translations and icons. You can also run the Playwright tests locally with `make test-playwright`.
 5. Submit PR against the matching `dev/vX.X.X` branch with a clear description.
 

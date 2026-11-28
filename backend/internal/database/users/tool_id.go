@@ -15,6 +15,7 @@ const (
 	ToolMaterialIconPicker ToolID = "materialIconPicker"
 	ToolFileWatcher        ToolID = "fileWatcher"
 	ToolActivityViewer     ToolID = "activityViewer"
+	ToolMergeParts         ToolID = "mergeParts"
 
 	// ToolRelayDownload is admin-only. It is a valid id so that a per-user
 	// toolAccess map carrying it still decodes (the frontend used to add it
@@ -32,6 +33,7 @@ var AllToolIDs = []ToolID{
 	ToolMaterialIconPicker,
 	ToolFileWatcher,
 	ToolActivityViewer,
+	ToolMergeParts,
 }
 
 // Valid reports whether id is a known tool constant.
@@ -39,7 +41,7 @@ func (id ToolID) Valid() bool {
 	switch id {
 	case ToolSizeViewer, ToolDuplicateFinder, ToolAdvancedSearch,
 		ToolMaterialIconPicker, ToolFileWatcher, ToolActivityViewer,
-		ToolRelayDownload:
+		ToolMergeParts, ToolRelayDownload:
 		return true
 	default:
 		return false

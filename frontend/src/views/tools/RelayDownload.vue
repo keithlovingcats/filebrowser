@@ -65,6 +65,7 @@
               type="number"
               min="0"
               step="1"
+              :placeholder="$t('relay.chunkPlaceholder')"
               :disabled="busy"
             />
             <p class="relay-help">{{ $t('relay.chunkAuto') }}</p>
@@ -336,7 +337,9 @@ export default {
         source: "",
         dir: "/relay",
         name: "",
-        chunkSizeMB: 0,
+        // Empty means "computed from the free space" (the server's default);
+        // Preview fills the suggested value in so the number is visible.
+        chunkSizeMB: "",
         reserveMB: 1024,
         safetyFactor: 50,
         headers: "",
@@ -565,6 +568,11 @@ export default {
       this.preview = null;
       this.run(async () => {
         this.preview = await relayApi.start(this.buildOptions(true));
+        // Show the default instead of an empty field: the server computed it
+        // from the free space (and the file size) during this dry run.
+        if (!Number(this.form.chunkSizeMB) && this.preview?.chunk > 0) {
+          this.form.chunkSizeMB = Math.max(1, Math.round(this.preview.chunk / (1024 * 1024)));
+        }
       });
     },
     onSubmit() {

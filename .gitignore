@@ -77,7 +77,7 @@ backend/custom.css
 backend/preview/heic/
 backend/preview/thumbnails/
 
-# relay fork: runtime state created by run.sh / run.ps1
-/data/
-/files/
-/run/
+
+# deploy kit: build outputs and machine-local settings
+deploy/out/
+deploy/vps/.env

@@ -72,6 +72,7 @@ export default {
     AdvancedSearch: createAsyncComponent(() => import('@/views/tools/AdvancedSearch.vue')),
     ActivityViewer: createAsyncComponent(() => import('@/views/tools/ActivityViewer.vue')),
     RelayDownload: createAsyncComponent(() => import('@/views/tools/RelayDownload.vue')),
+    MergePartsTool: createAsyncComponent(() => import('@/views/tools/MergePartsTool.vue')),
   },
   computed: {
     tools() {

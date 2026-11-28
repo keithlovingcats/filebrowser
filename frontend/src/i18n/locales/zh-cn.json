@@ -1203,6 +1203,10 @@
       "name": "分片中转下载",
       "description": "把大文件分片下载到服务器，逐片取回"
     },
+    "mergeParts": {
+      "name": "合并分片",
+      "description": "把文件夹里的 .partNNNN 分片合并回原文件，逐片对照清单校验"
+    },
     "toolNotFound": "未找到工具"
   },
   "notifications": {
@@ -1325,7 +1329,8 @@
     "name": "文件名",
     "namePlaceholder": "留空则取服务器返回的文件名",
     "chunkSize": "分片大小（MB）",
-    "chunkAuto": "填 0 则按剩余空间自动计算",
+    "chunkPlaceholder": "自动（按剩余空间）",
+    "chunkAuto": "留空则按剩余空间自动计算；点“预览”会把算出的建议值填进来，可以再改",
     "advanced": "高级选项",
     "reserve": "预留空间（MB）",
     "safetyFactor": "安全系数（%）",
@@ -1383,7 +1388,7 @@
     "clear": "清除任务记录",
     "cancel": "取消任务",
     "cancelTitle": "取消这个任务？",
-    "cancelBody": "服务器上的当前分片、清单和任务记录都会删除，已确认的分片已经不在了。",
+    "cancelBody": "会删除服务器上的任务记录、清单和还在服务器上的分片（正在下载或待确认的那一片）。已经下载到你电脑上的分片不受影响，之后可以用同一个链接重新开始。",
     "partTitle": "第 {n} 片：{state}",
     "validation": {
       "urlRequired": "请填写下载链接",
@@ -1407,6 +1412,12 @@
     "verified": "已校验 {verified} / {total} 片",
     "progress": "已处理 {done} / {total}（{percent}%）",
     "done": "已合并为 {name}（{size}）。",
-    "failed": "合并失败：{error}"
+    "failed": "合并失败：{error}",
+    "folder": "文件夹",
+    "scan": "扫描",
+    "scanHelp": "选择分片所在的文件夹；打开时先扫描你正在浏览的目录。",
+    "noParts": "这个文件夹里没有 .partNNNN 分片。",
+    "groupCount": "{count} 片",
+    "groupMissing": "缺 {list}"
   }
 }

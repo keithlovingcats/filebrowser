@@ -27,7 +27,7 @@
 
 ### 1. 分片中转下载（VPS 端，仅管理员）
 
-工具页 `Tools → 分片中转下载`：
+侧栏入口 `分片中转下载`（仅管理员；不管侧栏链接有没有自定义都直接可见，Tools 页里也保留一张卡）：
 
 - 输入链接、source、目录，**预览**总大小和建议分片（按剩余空间自动算），创建任务
 - 逐片下载：HTTP Range，流式写入 `.tmp`，完成后改名为 `文件名.partNNNN`，计算 SHA256 写入 `文件名.manifest.json`
@@ -38,7 +38,7 @@
 
 ### 2. 合并分片（本地端，Windows / Linux / macOS）
 
-在文件列表选中全部分片（全是 `.partNNNN` 时），右键 **Merge parts / 合并分片**：
+两种入口：侧栏的 **合并分片** 页面（选分片所在的文件夹，它按文件名分组列出分片，点一组的“合并”）；或者在文件列表里选中全部分片（全是 `.partNNNN` 时）右键 **合并分片**。两种入口打开的是同一个弹窗：
 
 - 检查同一基础文件名、序号从 0001 连续，列出缺少哪几片（漏选的也会提示）
 - 逐片流式合并并校验 SHA256，不一致立即中止并指出第几片，原分片不动
@@ -57,37 +57,38 @@ VPS 上的 filebrowser（本分支）
   在文件列表把分片下载到本地 ──► 回到页面点“确认” ──► 删除该片 ──► 下一片
 
 本地的 filebrowser（同一个程序，Windows 版）
-  选中全部分片 ──► 右键“合并分片” ──► 逐片校验 SHA256 ──► 完整文件
+  侧栏“合并分片”页 / 选中分片右键 ──► 合并弹窗 ──► 逐片校验 SHA256 ──► 完整文件
 ```
 
 ## 快速开始
 
-### Docker（linux/amd64 镜像，Mac / Linux 上运行）
+### 本机运行（不用 Docker）
 
 ```sh
-./run.sh            # 首次运行：构建前端和 linux/amd64 二进制，打镜像，启动 → http://localhost:8080
-./run.sh save       # 导出镜像 tar，拷到服务器后 docker load -i 即可
+make run           # 构建前端和后端，停掉上一个本机实例，前台运行 → http://127.0.0.1:8088
 ```
 
-镜像固定为 **linux/amd64**，与宿主机架构无关；在 Apple Silicon 的 Mac 上构建很快（二进制在宿主机交叉编译，容器内不编译），但容器本身以模拟方式运行。运行时生成 `data/config.yaml`（可随意修改）和 `files/` 作为默认 source，首次启动时终端会打印生成的管理员密码。
+配置和数据在 `~/filebrowser-local`（首次运行自动生成，source 默认 `~/Downloads`，可随意修改；首次启动终端会打印生成的管理员密码）。
 
-### Windows 本地
-
-```powershell
-.\run.ps1                       # 构建并运行 → http://127.0.0.1:8080（只监听本机）
-.\run.ps1 -Docker               # 或者：构建 linux/amd64 镜像并在 Docker Desktop 里运行
-```
-
-不需要 make 或 Git Bash。把分片和清单放进 `files\` 目录（或把它配成 source 的任何目录），浏览器里右键合并。
-
-### 只构建产物
+### 构建部署产物
 
 ```sh
-scripts/build-relay.sh          # backend/dist/relay/ 下 5 个目标 + SHA256SUMS
-PLATFORM=linux/amd64 scripts/e2e-relay.sh   # 真实演练：容器 + 30 MB 小盘 + 公网文件
+make deploy        # linux/amd64 镜像 tar、windows/amd64 exe、SHA256SUMS → deploy/out/，给 deploy/ 目录里的脚本用
+make help         # 这些目标的说明和可调的变量
 ```
 
-详细的部署和使用步骤见 [DEPLOY-RELAY.md](DEPLOY-RELAY.md)。
+镜像只在构建时用到 Docker（二进制在宿主机交叉编译，容器内不编译，Apple Silicon 的 Mac 上也很快）；本机运行不用 Docker。
+
+### 部署前的演练
+
+```sh
+make deploy                               # 部署产物：linux/amd64 镜像 tar、windows/amd64 exe、SHA256SUMS → deploy/out/
+scripts/e2e-relay.sh                      # 真实链路演练：Docker 容器 + 30 MB 小盘 + 公网文件（PLATFORM=linux/amd64 可切 amd64）
+```
+
+`make deploy` 内部用 `scripts/build-relay.sh` 做交叉编译（前端只构建一次），再用 `_docker/Dockerfile.relay` 把二进制拷进 alpine 运行时镜像；镜像只在构建时用到 Docker，本机运行不用。
+
+部署用的配置、脚本和分机器说明在 [deploy/](deploy/README.md)（Mac 构建 → VPS 部署 → Windows 合并）；更详细的部署和使用步骤见 [DEPLOY-RELAY.md](DEPLOY-RELAY.md)。
 
 ## 代码改动一览
 
@@ -99,13 +100,16 @@ PLATFORM=linux/amd64 scripts/e2e-relay.sh   # 真实演练：容器 + 30 MB 小�
 | 后端 | `internal/web/relay.go`（新） | 9 个 HTTP handler，7 个 handler 级测试（`relay_test.go`、`relay_fixes_test.go`） |
 | 后端 | `internal/web/httpRouter.go` | 一段路由（9 行） |
 | 后端 | `internal/app/wire.go`、`cmd/root.go` | 启动时 `relay.Init`，关闭时 `Close` |
+| 后端 | `internal/database/users/tool_id.go` | 登记两个工具 id（`relayDownload` 仅管理员、不进策略目录；`mergeParts` 进策略目录） |
 | 前端 | `views/tools/RelayDownload.vue`、`api/relay.js`（新） | 工具页与 API 封装 |
 | 前端 | `components/prompts/MergeParts.vue`（新） | 合并弹窗 |
+| 前端 | `views/tools/MergePartsTool.vue`、`utils/partFiles.js`（新） | “合并分片”页面（侧栏入口）：扫描文件夹、按文件名分组 |
 | 前端 | `components/ContextMenu.vue` | “合并分片”菜单项 |
-| 前端 | `utils/constants.ts`、`utils/toolAccess.js`、`views/Tools.vue`、`components/prompts/Prompts.vue`、`components/tools/ToolsAccessEditor.vue`、`api/index.js` | 注册工具页、`adminOnly` 标记、注册弹窗 |
+| 前端 | `utils/constants.ts`、`utils/toolAccess.js`、`views/Tools.vue`、`components/sidebar/Links.vue`、`components/prompts/Prompts.vue`、`components/tools/ToolsAccessEditor.vue`、`api/index.js` | 注册两个工具页、`adminOnly` 和 `sidebar` 标记、侧栏入口、注册弹窗 |
 | 前端 | `i18n/locales/*.json` | 28 个语言文件新增三组文案（zh-cn、zh-tw 已翻译，其余英文） |
+| 构建 | `makefile`、`deploy/`（新） | `make run`（本机运行）、`make deploy`（部署产物）；VPS 和 Windows 的配置、脚本与说明 |
 
-接口契约、数据格式（清单、状态文件）、各项决策的默认值都写在 [todo.md](todo.md) 第 18 节。
+接口契约和数据格式（清单 `*.manifest.json`、状态文件 `relay-task.json`、`.partNNNN` 命名）以 `backend/internal/relay/` 里的注释和 [DEPLOY-RELAY.md](DEPLOY-RELAY.md) 为准。
 
 ## 同步上游
 
@@ -117,9 +121,10 @@ PLATFORM=linux/amd64 scripts/e2e-relay.sh   # 真实演练：容器 + 30 MB 小�
 make setup        # 安装依赖（Go 版本以 backend/go.mod 为准，Node 26+，npm 11.20+）
 make check-all    # 后端 lint + 测试、前端 lint + 类型检查 + i18n + 测试 + 图标
 make build        # 构建前端并编译后端（嵌入前端）
+make run          # 本机一键：构建前端和后端、停掉上一个本机实例、前台运行 → http://127.0.0.1:8088（Ctrl+C 停止）
 ```
 
 ## 相关文档
 
-- [todo.md](todo.md)：需求、接口与数据契约、决策记录、测试覆盖情况、里程碑状态
+- [deploy/](deploy/README.md)：三台机器各自的配置、脚本和说明（Mac 用 `make deploy` 构建、VPS 用 `vps/deploy.sh` 部署、Windows 用 `windows/run.cmd` 合并）
 - [DEPLOY-RELAY.md](DEPLOY-RELAY.md)：VPS 与 Windows 的部署、使用、回滚、升级上游

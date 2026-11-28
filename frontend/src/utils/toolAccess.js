@@ -56,6 +56,35 @@ export function availableTools() {
   return tools().filter((tool) => hasToolAccess(tool.id));
 }
 
+/**
+ * Tools that have their own sidebar entry (Tool.sidebar) and that the user may
+ * open; admin-only ones are filtered out here, so non-admins never see them.
+ */
+export function sidebarDefaultTools(isAdmin = getters.isAdmin()) {
+  return tools().filter((tool) => tool.sidebar && resolveHasToolAccess(tool.id, { isAdmin }));
+}
+
+/**
+ * The sidebar's link list with the tools that have their own entry appended,
+ * unless the list already contains them. Applied to customized links too: the
+ * entry must not disappear just because a user edited their sidebar.
+ */
+export function withSidebarTools(links, sidebarTools = sidebarDefaultTools()) {
+  const base = Array.isArray(links) ? links : [];
+  const present = new Set(
+    base
+      .filter((link) => link?.category === "tool")
+      .map((link) => String(link.target || "").split(/[?#]/)[0])
+  );
+  const out = [...base];
+  for (const tool of sidebarTools) {
+    if (!present.has(tool.path)) {
+      out.push({ name: tool.name, category: "tool", target: tool.path, icon: tool.icon });
+    }
+  }
+  return out;
+}
+
 export function catalogToolById(toolId) {
   return tools().find((tool) => tool.id === toolId) || null;
 }

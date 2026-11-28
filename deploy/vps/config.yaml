@@ -1,0 +1,26 @@
+# Copied to $DATA_DIR/config.yaml on the first deploy.sh run; edit that copy
+# afterwards and `docker compose restart` (or `docker compose up -d`).
+#
+# - No "adminPassword": the first start generates one and prints it in the logs.
+#   If you do set adminPassword, know that the server applies it on EVERY start.
+# - No hide rules: in-progress parts (*.partNNNN.tmp) are visible in the listing.
+# - The staged download tool writes into <source>/relay by default (created on demand).
+http:
+  port: 80
+server:
+  database:
+    path: "/home/filebrowser/data/database.sqlite"
+  cacheDir: "/home/filebrowser/data/cache"
+  sources:
+    - path: "/srv/files"
+      name: "share"
+      # Add more sources by mounting more directories in docker-compose.yaml and
+      # listing them here, e.g.  - path: "/srv/music"  /  name: "music"
+auth:
+  methods:
+    password:
+      enabled: true
+      minLength: 5
+      signup: false
+    passkey:
+      enabled: false

@@ -1,0 +1,25 @@
+# FileBrowser (relay fork) on the VPS. Values come from .env next to this file
+# (deploy.sh writes one with the defaults below on first run).
+#
+#   DATA_DIR   state on the host: config.yaml, database, cache, relay-task.json
+#   FILES_DIR  your files; the container sees them at /srv/files (config.yaml's source)
+#   PORT       published port; the container always listens on 80
+#   TZ         timezone
+#
+# The image runs as uid 1000 by default; "0:0" runs it as root so it can use
+# root-owned directories unchanged (same as the old PUID=0 setup). To run it
+# unprivileged instead: chown -R 1000:1000 DATA_DIR FILES_DIR and delete the
+# "user" line.
+services:
+  filebrowser:
+    image: filebrowser-relay:linux-amd64
+    container_name: filebrowser
+    user: "0:0"
+    volumes:
+      - "${FILES_DIR:-/root/share}:/srv/files"
+      - "${DATA_DIR:-/root/app/filebrowser/data}:/home/filebrowser/data"
+    ports:
+      - "${PORT:-32330}:80"
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+    restart: unless-stopped

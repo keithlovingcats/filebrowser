@@ -173,7 +173,7 @@ import { baseSidebarCategory, isRootOnlySidebarCategory, isSourceSidebarCategory
 import { getObjectProperty } from '@/utils/object.js';
 import IndexInfo from "@/components/files/IndexInfo.vue";
 import { globalVars } from "@/utils/constants.ts";
-import { availableTools, hasToolAccess, toolIdFromPath } from "@/utils/toolAccess.js";
+import { availableTools, hasToolAccess, toolIdFromPath, withSidebarTools } from "@/utils/toolAccess.js";
 import { showShareDownloadPrompt } from "@/utils/download.js";
 import ShareInfo from "@/components/files/ShareInfo.vue";
 import FileTree from '@/components/files/FileTree.vue';
@@ -254,10 +254,10 @@ export default {
       }
       // If user has custom links, use those
       if (this.hasCustomLinks) {
-        return this.user.sidebarLinks;
+        return withSidebarTools(this.user.sidebarLinks);
       }
-      // Otherwise, return default links (sources)
-      return this.getDefaultLinks();
+      // Otherwise, return default links (sources) plus the sidebar tools
+      return withSidebarTools(this.getDefaultLinks());
     },
     // List all source names for the dropdown menu
     sourceNames() {

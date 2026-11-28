@@ -214,6 +214,28 @@ describe("RelayDownload tool page", () => {
     expect(copyToClipboard).toHaveBeenCalledWith("abc123");
   });
 
+  it("shows the computed default part size after a preview instead of leaving the field at 0", async () => {
+    const previewResult = { state: "preview", name: "a.bin", size: 300 << 20, chunk: 128 << 20, total: 3, dir: "/relay", freeBytes: 50 << 30 };
+    relayApi.start.mockResolvedValue(previewResult);
+    mount();
+    await vi.waitFor(() => expect(root.querySelector("form")).toBeTruthy());
+    // Empty means "computed from the free space"; 0 is still what gets sent.
+    expect(root.querySelector("#relay-chunk").value).toBe("");
+    root.querySelector("#relay-url").value = "https://x.example.com/a.bin";
+    root.querySelector("#relay-url").dispatchEvent(new Event("input"));
+    await nextTick();
+    await click(button("relay.preview"));
+    await vi.waitFor(() => expect(text()).toContain("relay.previewResult"));
+    expect(root.querySelector("#relay-chunk").value).toBe("128");
+    // A value the user typed is never overwritten by a later preview.
+    root.querySelector("#relay-chunk").value = "7";
+    root.querySelector("#relay-chunk").dispatchEvent(new Event("input"));
+    await nextTick();
+    await click(button("relay.preview"));
+    await vi.waitFor(() => expect(relayApi.start).toHaveBeenCalledTimes(2));
+    expect(root.querySelector("#relay-chunk").value).toBe("7");
+  });
+
   it("does not poll while there is no task", async () => {
     vi.useFakeTimers();
     mount();

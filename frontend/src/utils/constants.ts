@@ -91,6 +91,8 @@ export interface Tool {
   component: string;
   /** Only admins can see or open this tool, regardless of tool-access settings. */
   adminOnly?: boolean;
+  /** Gets its own sidebar entry (for users with access) instead of a card on the Tools hub. */
+  sidebar?: boolean;
 }
 
 // Translated on every call, so the names follow the current locale
@@ -151,6 +153,16 @@ const getTools = (): Tool[] => [
     path: "/tools/relayDownload",
     component: "RelayDownload",
     adminOnly: true,
+    sidebar: true,
+  },
+  {
+    id: "mergeParts",
+    name: i18n.global.t("tools.mergeParts.name"),
+    description: i18n.global.t("tools.mergeParts.description"),
+    icon: "merge",
+    path: "/tools/mergeParts",
+    component: "MergePartsTool",
+    sidebar: true,
   },
 ];
 

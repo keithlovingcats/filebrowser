@@ -16,6 +16,7 @@ vi.mock("@/utils/constants.ts", () => ({
       path: "/tools/relayDownload",
       component: "RelayDownload",
       adminOnly: true,
+      sidebar: true,
     },
   ],
 }));
@@ -24,7 +25,7 @@ vi.mock("@/store/index.ts", () => ({
   getters: { isAdmin: () => false },
 }));
 
-import { availableTools, normalizeUserToolAccess, resolveHasToolAccess } from "./toolAccess.js";
+import { availableTools, normalizeUserToolAccess, resolveHasToolAccess, sidebarDefaultTools, withSidebarTools } from "./toolAccess.js";
 
 describe("admin-only tools", () => {
   it("are visible to admins", () => {
@@ -59,5 +60,19 @@ describe("admin-only tools", () => {
     const ids = availableTools().map((tool) => tool.id);
     expect(ids).not.toContain("relayDownload");
     expect(ids).toContain("fileWatcher");
+  });
+
+  it("live in the sidebar for admins, next to default or customized links alike", () => {
+    expect(sidebarDefaultTools(true).map((tool) => tool.id)).toEqual(["relayDownload"]);
+    expect(sidebarDefaultTools(false).map((tool) => tool.id)).toEqual([]);
+    // A user who customized their sidebar (e.g. only added the Tools hub) still
+    // gets the entry appended; it is never duplicated; non-admins get nothing.
+    const custom = [{ name: "Tools", category: "tool", target: "/tools", icon: "build" }];
+    const links = withSidebarTools(custom, sidebarDefaultTools(true));
+    expect(links.slice(0, 1)).toEqual(custom);
+    expect(links[1]).toMatchObject({ name: "rd", category: "tool", target: "/tools/relayDownload", icon: "" });
+    expect(withSidebarTools(links, sidebarDefaultTools(true))).toHaveLength(2);
+    expect(withSidebarTools(custom, sidebarDefaultTools(false))).toEqual(custom);
+    expect(withSidebarTools(undefined, [])).toEqual([]);
   });
 });

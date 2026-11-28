@@ -1203,6 +1203,10 @@
       "name": "Staged Download",
       "description": "Fetch a large remote file onto this server one part at a time"
     },
+    "mergeParts": {
+      "name": "Merge Parts",
+      "description": "Join the .partNNNN files of a folder back into the original file, verified against its manifest"
+    },
     "toolNotFound": "Инструментът не е намерен"
   },
   "notifications": {
@@ -1325,7 +1329,8 @@
     "name": "File name",
     "namePlaceholder": "Optional, taken from the server when empty",
     "chunkSize": "Part size (MB)",
-    "chunkAuto": "0 picks a size from the free space",
+    "chunkPlaceholder": "Auto (from free space)",
+    "chunkAuto": "Left empty, the size is computed from the free space; Preview fills the suggested value in, and you can change it",
     "advanced": "Advanced",
     "reserve": "Reserve space (MB)",
     "safetyFactor": "Safety factor (%)",
@@ -1383,7 +1388,7 @@
     "clear": "Clear task",
     "cancel": "Cancel task",
     "cancelTitle": "Cancel this task?",
-    "cancelBody": "The current part, the manifest and the task record are deleted from this server. Confirmed parts are already gone.",
+    "cancelBody": "Deletes the task record, the manifest and the part still on this server (the one downloading or waiting to be fetched). Parts already on your computer are not affected, and you can start again later with the same link.",
     "partTitle": "Part {n}: {state}",
     "validation": {
       "urlRequired": "A download link is required",
@@ -1407,6 +1412,12 @@
     "verified": "{verified} of {total} parts verified",
     "progress": "{done} of {total} ({percent}%)",
     "done": "Merged into {name} ({size}).",
-    "failed": "Merge failed: {error}"
+    "failed": "Merge failed: {error}",
+    "folder": "Folder",
+    "scan": "Scan",
+    "scanHelp": "Pick the folder that holds the parts; the folder you were browsing is scanned first.",
+    "noParts": "No .partNNNN files in this folder.",
+    "groupCount": "{count} parts",
+    "groupMissing": "missing {list}"
   }
 }

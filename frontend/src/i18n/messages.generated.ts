@@ -1114,6 +1114,8 @@ export interface MessageParams {
   "tools.activityViewer.tableColumns": never;
   "tools.relayDownload.name": never;
   "tools.relayDownload.description": never;
+  "tools.mergeParts.name": never;
+  "tools.mergeParts.description": never;
   "tools.toolNotFound": never;
   "notifications.title": never;
   "notifications.description": never;
@@ -1220,6 +1222,7 @@ export interface MessageParams {
   "relay.name": never;
   "relay.namePlaceholder": never;
   "relay.chunkSize": never;
+  "relay.chunkPlaceholder": never;
   "relay.chunkAuto": never;
   "relay.advanced": never;
   "relay.reserve": never;
@@ -1295,6 +1298,12 @@ export interface MessageParams {
   "mergeParts.progress": "done" | "total" | "percent";
   "mergeParts.done": "name" | "size";
   "mergeParts.failed": "error";
+  "mergeParts.folder": never;
+  "mergeParts.scan": never;
+  "mergeParts.scanHelp": never;
+  "mergeParts.noParts": never;
+  "mergeParts.groupCount": "count";
+  "mergeParts.groupMissing": "list";
 }
 
 /** Placeholders that callers may omit */

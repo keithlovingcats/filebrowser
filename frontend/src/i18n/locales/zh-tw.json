@@ -1203,6 +1203,10 @@
       "name": "分片中轉下載",
       "description": "把大檔案分片下載到伺服器，逐片取回"
     },
+    "mergeParts": {
+      "name": "合併分片",
+      "description": "把資料夾裡的 .partNNNN 分片合併回原檔案，逐片對照清單校驗"
+    },
     "toolNotFound": "找不到工具"
   },
   "notifications": {
@@ -1325,7 +1329,8 @@
     "name": "檔名",
     "namePlaceholder": "留空則取伺服器回傳的檔名",
     "chunkSize": "分片大小（MB）",
-    "chunkAuto": "填 0 則依剩餘空間自動計算",
+    "chunkPlaceholder": "自動（依剩餘空間）",
+    "chunkAuto": "留空則依剩餘空間自動計算；點「預覽」會把算出的建議值填進來，可以再改",
     "advanced": "進階選項",
     "reserve": "預留空間（MB）",
     "safetyFactor": "安全係數（%）",
@@ -1383,7 +1388,7 @@
     "clear": "清除任務記錄",
     "cancel": "取消任務",
     "cancelTitle": "取消這個任務？",
-    "cancelBody": "伺服器上的目前分片、清單和任務記錄都會刪除，已確認的分片已經不在了。",
+    "cancelBody": "會刪除伺服器上的任務記錄、清單和還在伺服器上的分片（正在下載或待確認的那一片）。已經下載到你電腦上的分片不受影響，之後可以用同一個連結重新開始。",
     "partTitle": "第 {n} 片：{state}",
     "validation": {
       "urlRequired": "請填寫下載連結",
@@ -1407,6 +1412,12 @@
     "verified": "已校驗 {verified} / {total} 片",
     "progress": "已處理 {done} / {total}（{percent}%）",
     "done": "已合併為 {name}（{size}）。",
-    "failed": "合併失敗：{error}"
+    "failed": "合併失敗：{error}",
+    "folder": "資料夾",
+    "scan": "掃描",
+    "scanHelp": "選擇分片所在的資料夾；開啟時先掃描你正在瀏覽的目錄。",
+    "noParts": "這個資料夾裡沒有 .partNNNN 分片。",
+    "groupCount": "{count} 片",
+    "groupMissing": "缺 {list}"
   }
 }
