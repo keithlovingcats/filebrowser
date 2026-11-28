@@ -5,14 +5,16 @@
 ```
 D:\filebrowser\
   filebrowser-windows.exe     ← deploy/out/filebrowser-windows.exe
+  SHA256SUMS                  ← deploy/out/SHA256SUMS
   run.cmd                     ← 本目录
+  make-config.ps1
   README.md
 ```
 
 校验一下文件没传坏（可选）：
 
 ```powershell
-Get-FileHash .\filebrowser-windows.exe -Algorithm SHA256   # 和 deploy/out/SHA256SUMS 里的对比
+Get-FileHash .\filebrowser-windows.exe -Algorithm SHA256   # 和 SHA256SUMS 里的对比
 ```
 
 ## 运行

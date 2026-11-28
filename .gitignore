@@ -78,6 +78,6 @@ backend/preview/heic/
 backend/preview/thumbnails/
 
 
-# deploy kit: build outputs and machine-local settings
+# deploy kit: build outputs (too big for git) and machine-local settings
 deploy/out/
 deploy/vps/.env

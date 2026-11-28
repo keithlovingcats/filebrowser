@@ -246,8 +246,9 @@ screenshots: build-frontend embed-frontend
 #   make run        build the host binary and run it in the foreground (no Docker):
 #                   http://127.0.0.1:8088, config and data in ~/filebrowser-local
 #                   (RUN_CONFIG=<yaml>, RUN_PORT=8088, RUN_SKIP_BUILD=1 skips the build)
-#   make deploy     everything for the other machines, in deploy/out/: the linux/amd64 image
-#                   as a tar for deploy/vps, the windows/amd64 exe for deploy/windows, SHA256SUMS.
+#   make deploy     everything for the other machines, in deploy/out/ (gitignored — too big for git):
+#                   the linux/amd64 image tar for deploy/vps, the windows/amd64 exe for deploy/windows,
+#                   SHA256SUMS for both. Copy them next to the scripts (scp) — see deploy/README.md.
 #                   (Docker is only used to build and export that image; nothing runs locally in a container)
 .PHONY: help run deploy
 
@@ -285,18 +286,18 @@ run: $(if $(RUN_SKIP_BUILD),,build)
       echo "==> port was busy: $$cfg now uses port $$port"; fi; \
     echo "==> running http://127.0.0.1:$$port  (Ctrl+C to stop)"; exec ./backend/filebrowser -c "$$cfg"
 
-# Everything the other machines need, in deploy/out/ (gitignored). The binaries are
-# cross-compiled on the host (frontend once) and the image only copies the linux one
-# in, so nothing compiles under emulation even on an arm64 Mac.
+# Everything the other machines need, in deploy/out/ (gitignored: the image tar is ~100 MB, far too
+# big for git). The binaries are cross-compiled on the host (frontend once) and the image only
+# copies the linux one in, so nothing compiles under emulation even on an arm64 Mac.
 deploy:
 	test -d frontend/node_modules || (cd frontend && npm ci)
 	REBUILD_FRONTEND=1 RELAY_TARGETS="linux/amd64 windows/amd64" RELAY_VERSION=$(RELAY_VERSION) scripts/build-relay.sh
-	docker build --platform linux/amd64 --build-arg BINARY=filebrowser-linux -t $(IMAGE) -f _docker/Dockerfile.relay .
+	DOCKER_BUILDKIT=1 docker build --platform linux/amd64 --build-arg BINARY=filebrowser-linux -t $(IMAGE) -f _docker/Dockerfile.relay .
 	docker image inspect $(IMAGE) --format '    {{.Architecture}} image, {{.Size}} bytes'
 	rm -rf deploy/out && mkdir -p deploy/out
 	docker save -o deploy/out/filebrowser-relay-linux-amd64.tar $(IMAGE)
 	cp $(RELAY_OUT)/filebrowser-windows.exe deploy/out/
-	cd deploy/out && (sha256sum filebrowser-windows.exe 2>/dev/null || shasum -a 256 filebrowser-windows.exe) > SHA256SUMS
+	cd deploy/out && ( (sha256sum filebrowser-relay-linux-amd64.tar filebrowser-windows.exe 2>/dev/null || shasum -a 256 filebrowser-relay-linux-amd64.tar filebrowser-windows.exe) > SHA256SUMS )
 	echo "==> deploy/out: $$(ls deploy/out | tr '\n' ' ')"; \
     echo "    VPS:      scp deploy/out/filebrowser-relay-linux-amd64.tar deploy/vps/*  vps:/root/app/filebrowser/   then:  bash deploy.sh"; \
     echo "    Windows:  deploy/out/filebrowser-windows.exe + deploy/windows/*   then:  run.cmd"

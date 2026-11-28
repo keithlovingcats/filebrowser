@@ -4,7 +4,7 @@
 
 ## 第一次部署
 
-1. 从 Mac 传文件（整个 `deploy/vps/` 目录和镜像 tar）：
+1. 从 Mac 传文件（镜像 tar 和整个 `deploy/vps/` 目录；产物不进 git，由 `make deploy` 生成在 `deploy/out/`）：
 
    ```sh
    scp deploy/out/filebrowser-relay-linux-amd64.tar deploy/vps/* vps:/root/app/filebrowser/

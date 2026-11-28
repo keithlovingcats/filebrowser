@@ -73,7 +73,7 @@ make run           # 构建前端和后端，停掉上一个本机实例，前�
 ### 构建部署产物
 
 ```sh
-make deploy        # linux/amd64 镜像 tar、windows/amd64 exe、SHA256SUMS → deploy/out/，给 deploy/ 目录里的脚本用
+make deploy        # linux/amd64 镜像 tar、windows/amd64 exe、SHA256SUMS → deploy/out/（不进 git），给 deploy/ 里的脚本用
 make help         # 这些目标的说明和可调的变量
 ```
 
