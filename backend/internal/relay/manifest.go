@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"time"
@@ -74,12 +75,23 @@ func validateManifest(m *Manifest) error {
 	if m.Size <= 0 || m.Chunk <= 0 || m.Total <= 0 {
 		return errors.New("manifest 字段无效")
 	}
+	if m.Total > 1 && m.Chunk > math.MaxInt64/int64(m.Total-1) {
+		return errors.New("manifest 字段无效")
+	}
 	last := m.Size - m.Chunk*int64(m.Total-1)
 	if last <= 0 || last > m.Chunk {
 		return errors.New("manifest 的 size、chunk、total 不一致")
 	}
 	if len(m.Hashes) != m.Total {
 		return fmt.Errorf("manifest 的 hashes 长度 %d 与 total %d 不一致", len(m.Hashes), m.Total)
+	}
+	// A missing hash would silently turn the per-part check into a no-op while
+	// still counting the part as verified: a manifest copied before the task
+	// finished must be re-copied, not merged with.
+	for i, h := range m.Hashes {
+		if h == nil {
+			return fmt.Errorf("manifest 的第 %d 片没有哈希（清单在任务完成前就被拷走了），请拷贝完整的清单", i+1)
+		}
 	}
 	return nil
 }

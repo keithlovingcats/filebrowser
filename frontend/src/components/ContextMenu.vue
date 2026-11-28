@@ -832,7 +832,7 @@ const mainActions = computed<MenuAction[]>(() => {
   addAction(list, showDownload.value, "download", "file_download", t("general.download"), startDownload);
   addAction(list, showSendToApp.value, "send-to-app", "ios_share", t("buttons.sendToApp"), sendToApp);
   addAction(list, showUnarchive.value, "unarchive", "unarchive", t("prompts.unarchive"), showUnarchivePrompt);
-  addAction(list, showMergeParts.value, "merge-parts", "unarchive", t("mergeParts.title"), showMergePartsPrompt);
+  addAction(list, showMergeParts.value, "merge-parts", "merge", t("mergeParts.title"), showMergePartsPrompt);
   addAction(list, showShareAction.value, "share", "share", t("general.share"), showSharePrompt);
   addAction(list,
     showPinAction.value,

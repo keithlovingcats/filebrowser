@@ -1255,8 +1255,6 @@ export interface MessageParams {
   "relay.readyHint": never;
   "relay.sha256": never;
   "relay.copy": never;
-  "relay.copied": never;
-  "relay.copyFailed": never;
   "relay.openFiles": never;
   "relay.confirmNext": never;
   "relay.confirm": never;

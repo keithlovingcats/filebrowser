@@ -44,5 +44,18 @@ for target in $TARGETS; do
 done
 
 echo "==> checksums"
-(cd "$OUT" && shasum -a 256 $(ls filebrowser-* | grep -v '\.tar$') > SHA256SUMS && cat SHA256SUMS)
+# sha256sum is the Linux name, shasum -a 256 the macOS one; on Linux shasum only
+# ships with perl, so minimal images lack it. Both print "<hash>  <file>",
+# which keeps SHA256SUMS verifiable with `sha256sum -c` on any server.
+digest256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$@"
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$@"
+  else
+    echo "==> need sha256sum (Linux) or shasum (macOS)" >&2
+    return 1
+  fi
+}
+(cd "$OUT" && digest256 $(ls filebrowser-* | grep -v '\.tar$') > SHA256SUMS && cat SHA256SUMS)
 echo "==> done: ${VERSION} (${COMMIT})"

@@ -30,9 +30,15 @@ const (
 	ChunkAlign int64 = 64 << 20
 	// MaxFileNameBytes caps a sanitized file name (D-04), in UTF-8 bytes.
 	MaxFileNameBytes = 200
-	// DefaultReserveBytes and DefaultSafetyFactor are the D-03 defaults.
-	DefaultReserveBytes int64 = 1 << 30
+	// DefaultReserveMB and DefaultSafetyFactor are the D-03 defaults; the
+	// reserve applies when a start request omits reserveMB (todo.md 18.4
+	// "不传用默认").
+	DefaultReserveMB          = 1024
+	DefaultReserveBytes int64 = DefaultReserveMB << 20
 	DefaultSafetyFactor       = 0.5
+	// MaxMBField bounds the chunkSizeMB and reserveMB request fields so that
+	// their << 20 conversion to bytes cannot overflow int64.
+	MaxMBField = 1 << 20
 	// MaxAutoRetries is the automatic retry budget per part (D-02, FR-13).
 	MaxAutoRetries = 3
 	// maxTotalParts: part files are named .partNNNN, so at most 9999 parts.

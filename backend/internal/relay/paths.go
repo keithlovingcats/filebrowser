@@ -92,9 +92,21 @@ func suggestChunk(free, reserve int64, factor float64, size int64) int64 {
 	return chunk
 }
 
-// totalParts returns ceil(size / chunk) for positive inputs.
+// totalParts returns ceil(size / chunk) for positive inputs, computed without
+// the size+chunk-1 addition so a huge upstream size cannot overflow into a
+// negative count; anything above maxTotalParts is reported as maxTotalParts+1.
 func totalParts(size, chunk int64) int {
-	return int((size + chunk - 1) / chunk)
+	if chunk <= 0 {
+		return maxTotalParts + 1
+	}
+	q := size / chunk
+	if size%chunk != 0 {
+		q++
+	}
+	if q > int64(maxTotalParts) {
+		return maxTotalParts + 1
+	}
+	return int(q)
 }
 
 // humanBytes renders n with binary units for user-facing messages.

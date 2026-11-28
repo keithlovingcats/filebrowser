@@ -73,6 +73,10 @@ export function normalizeUserToolAccess(toolAccess = {}, policyItems = []) {
   const normalized = {};
   const items = Array.isArray(policyItems) ? policyItems : [];
   for (const tool of tools()) {
+    // Admin-only tools are not governed by tool access (see
+    // resolveHasToolAccess): never put them into a per-user map, or every
+    // user save fails on the backend's tool-id validation.
+    if (tool.adminOnly) continue;
     const policyItem = policyItemFor(tool.id, items);
     if (policyItem?.enforced) {
       normalized[tool.id] = !!policyItem.enabled;

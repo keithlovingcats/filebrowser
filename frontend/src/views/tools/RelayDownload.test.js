@@ -29,8 +29,9 @@ vi.mock("@/api/index.js", () => ({ relayApi }));
 vi.mock("@/store/index.ts", () => ({ ...store, mutations }));
 vi.mock("@/notify/index.ts", () => ({ notify: { showError: vi.fn(), showSuccess: vi.fn() } }));
 vi.mock("@/utils/filesizes.js", () => ({ getHumanReadableFilesize: (n) => `${n}B` }));
-const { goToItem } = vi.hoisted(() => ({ goToItem: vi.fn() }));
+const { goToItem, copyToClipboard } = vi.hoisted(() => ({ goToItem: vi.fn(), copyToClipboard: vi.fn() }));
 vi.mock("@/utils/url.js", () => ({ goToItem }));
+vi.mock("@/utils/clipboard.js", () => ({ copyToClipboard }));
 vi.mock("@/components/ProgressBar.vue", () => ({ default: { props: ["val", "max", "valText"], template: "<div class='progress'>{{ valText }}</div>" } }));
 vi.mock("@/views/Errors.vue", () => ({ default: { props: ["errorCode"], template: "<div class='errors'>{{ errorCode }}</div>" } }));
 
@@ -186,6 +187,31 @@ describe("RelayDownload tool page", () => {
     // Only part 1 is confirmed; part 2 is current.
     expect(root.querySelector(".relay-part--done").textContent.trim()).toBe("1");
     expect(root.querySelector(".relay-part--current").textContent.trim()).toBe("2");
+  });
+
+  it("sends whole megabytes even when a fraction is typed", async () => {
+    mount();
+    await vi.waitFor(() => expect(root.querySelector("form")).toBeTruthy());
+    root.querySelector("#relay-url").value = "https://x.example.com/a.bin";
+    root.querySelector("#relay-url").dispatchEvent(new Event("input"));
+    root.querySelector("#relay-chunk").value = "1.5";
+    root.querySelector("#relay-chunk").dispatchEvent(new Event("input"));
+    await nextTick();
+    await click(button("relay.preview"));
+    await vi.waitFor(() => expect(relayApi.start).toHaveBeenCalledTimes(1));
+    // The backend decodes chunkSizeMB into an int; 1.5 would be refused as bad JSON.
+    expect(relayApi.start.mock.calls[0][0]).toMatchObject({ chunkSizeMB: 2 });
+  });
+
+  it("copies the part hash through the shared clipboard helper", async () => {
+    relayApi.status.mockResolvedValue(
+      taskState({ state: "ready", currentPart: { index: 2, fileName: "model.bin.part0002", size: 3, sha256: "abc123" } })
+    );
+    mount();
+    await vi.waitFor(() => expect(root.querySelector(".relay-copy")).toBeTruthy());
+    await click(root.querySelector(".relay-copy"));
+    // The helper has the execCommand fallback for insecure (http://) origins.
+    expect(copyToClipboard).toHaveBeenCalledWith("abc123");
   });
 
   it("does not poll while there is no task", async () => {

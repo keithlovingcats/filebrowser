@@ -426,6 +426,10 @@ func TestRelayMergeHTTP(t *testing.T) {
 	if status, _ := callRelayAs(t, relayMergeStatusHandler, noDelete, http.MethodGet, "/api/relay/merge/status?id=bogus", ""); status != http.StatusNotFound {
 		t.Fatalf("unknown merge id: %d", status)
 	}
+	// The job above belongs to noDelete, so even an admin may not read it.
+	if status, _ := callRelayAs(t, relayMergeStatusHandler, admin, http.MethodGet, "/api/relay/merge/status?id="+started.ID, ""); status != http.StatusForbidden {
+		t.Fatalf("another user reading a merge status: %d", status)
+	}
 	// Without a manifest and without the explicit skip the merge is refused (428).
 	if err := os.Remove(filepath.Join(dir, "model.bin.manifest.json")); err != nil {
 		t.Fatal(err)

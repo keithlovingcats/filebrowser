@@ -15,7 +15,9 @@
   .\run.ps1                 build if needed, then run natively
   .\run.ps1 -Rebuild        force a full rebuild (npm ci + frontend + backend)
   .\run.ps1 -Port 9000      run natively on another port
-  .\run.ps1 -AdminPassword s3cret   set the admin password in the generated config
+  .\run.ps1 -AdminPassword s3cret   set the admin password in the generated config (it is
+                         re-applied on EVERY start: remove the adminPassword line from
+                         config.yaml before changing the password in the UI)
   .\run.ps1 -Docker         build the linux/amd64 image and run it in Docker
   .\run.ps1 -Docker -Stop   stop the Docker container
   .\run.ps1 -Docker -Logs   follow the Docker container log
@@ -67,14 +69,19 @@ function Test-PortBusy([string]$Address, [int]$TcpPort) {
   } catch { return $false }
 }
 function Short-Sha {
-  $sha = Cmd 'git rev-parse --short HEAD 2>$($script:DevNull)'
+  $sha = Cmd "git rev-parse --short HEAD 2>$($script:DevNull)"
   if ($LASTEXITCODE -ne 0 -or -not $sha) { return 'dev' }
   return "$sha".Trim()
 }
-function New-Password {
-  $bytes = New-Object byte[] 12
-  [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
-  return [Convert]::ToBase64String($bytes).Replace('+', '').Replace('/', '').TrimEnd('=')
+# The machine architecture, for native mode. RuntimeInformation reports the real
+# CPU even from a 32-bit or emulated shell; the environment variables are the
+# Windows PowerShell 5.1 fallback.
+function Get-NativeGoArch {
+  $arch = ''
+  try { $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() } catch { }
+  if (-not $arch) { $arch = "$env:PROCESSOR_ARCHITEW6432 $env:PROCESSOR_ARCHITECTURE" }
+  if ($arch -imatch 'arm64') { return 'arm64' }
+  return 'amd64'
 }
 
 # ---- build steps (shared by native and Docker mode) ----------------------
@@ -102,19 +109,20 @@ function Embed-Frontend {
   Copy-Item -Path (Join-Path $Root 'frontend/dist/*') -Destination $dist -Recurse -Force
 }
 
-function Build-Backend([string]$GoOs, [string]$Out) {
+function Build-Backend([string]$GoOs, [string]$GoArch, [string]$Out) {
   Need go 'https://go.dev/dl/ (version from backend/go.mod)'
   $sha = Short-Sha
   $ld = "-s -w -X github.com/gtsteffaniak/filebrowser/backend/internal/version.Version=relay-$sha -X github.com/gtsteffaniak/filebrowser/backend/internal/version.CommitSHA=$sha"
-  Say "compiling $GoOs binary -> $Out"
+  Say "compiling $GoOs/$GoArch binary -> $Out"
   $env:CGO_ENABLED = '0'
   $env:GOOS = $GoOs
+  $env:GOARCH = $GoArch
   Push-Location (Join-Path $Root 'backend')
   try {
     Invoke-Checked go @('build', '-trimpath', '-tags', 'analytics', '-ldflags', $ld, '-o', $Out, '.') 'go build'
   } finally {
     Pop-Location
-    Remove-Item Env:GOOS -ErrorAction SilentlyContinue
+    Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED -ErrorAction SilentlyContinue
   }
 }
 
@@ -152,10 +160,19 @@ $passwordLine      signup: false
   New-Item -ItemType Directory -Force -Path $dir | Out-Null
   [System.IO.File]::WriteAllText($Path, $yml.Replace("`r`n", "`n"), (New-Object System.Text.UTF8Encoding $false))
   Say "generated $Path"
+  if ($AdminPassword -ne '') {
+    Say "note: adminPassword in $Path is re-applied on every start; remove that line before changing the password in the UI"
+  }
   return $true
 }
 
 function Fwd([string]$Path) { return $Path.Replace('\', '/') }
+function Get-ConfigPort([string]$Path) {
+  # The first "port:" line of the generated config (http.port); no YAML module
+  # is assumed on Windows PowerShell 5.1.
+  foreach ($line in Get-Content $Path) { if ($line -match '^\s*port:\s*(\d+)') { return [int]$Matches[1] } }
+  return $null
+}
 
 # ---- Docker mode -------------------------------------------------------------
 function Docker-Build {
@@ -163,7 +180,7 @@ function Docker-Build {
   Build-Frontend
   Embed-Frontend
   New-Item -ItemType Directory -Force -Path (Join-Path $Root 'backend/dist/relay') | Out-Null
-  Build-Backend 'linux' (Join-Path $Root 'backend/dist/relay/filebrowser-linux')
+  Build-Backend 'linux' 'amd64' (Join-Path $Root 'backend/dist/relay/filebrowser-linux')
   Say "building image $Image"
   Invoke-Checked docker @('build', '--platform', 'linux/amd64', '--build-arg', 'BINARY=filebrowser-linux', '-t', $Image, '-f', '_docker/Dockerfile.relay', '.') 'docker build'
   docker image inspect $Image --format '    {{.Architecture}} image, {{.Size}} bytes'
@@ -178,7 +195,7 @@ function Docker-Up {
   if (Test-PortBusy $Bind $Port) {
     Write-Error "port $Bind`:$Port is already used by another program on this host - rerun with -Port <free port>"; exit 1
   }
-  if (-not (Test-Exit "docker image inspect $Image >$($script:DevNull) 2>&1")) { Docker-Build }
+  if ($Rebuild -or -not (Test-Exit "docker image inspect $Image >$($script:DevNull) 2>&1")) { Docker-Build }
   $dataDir = Join-Path $Root 'data'
   $filesDir = Join-Path $Root 'files'
   New-Item -ItemType Directory -Force -Path $dataDir, $filesDir | Out-Null
@@ -189,8 +206,6 @@ function Docker-Up {
   Invoke-Checked docker @('run', '-d', '--name', $Project, '--platform', 'linux/amd64',
     '-p', "${Bind}:${Port}:80", '-v', "${dataDir}:/home/filebrowser/data", '-v', "${filesDir}:/srv/files",
     '--restart', 'unless-stopped', $Image) 'docker run'
-  $logLines = Cmd "docker logs $Project 2>&1"
-  $firstRun = (-not (Test-Path $marker)) -and (($logLines | Select-String 'Generated initial admin password') -ne $null)
   Say "waiting for http://$Bind`:$Port"
   for ($i = 0; $i -lt 60; $i++) {
     try {
@@ -200,12 +215,18 @@ function Docker-Up {
     Start-Sleep -Seconds 1
     if ($i -eq 59) { Cmd "docker logs $Project 2>&1" | Select-Object -Last 20; Write-Error 'container did not become healthy'; exit 1 }
   }
-  if ($firstRun) {
+  # Read the log only now: the server prints the generated password while it
+  # opens the database, before it starts listening, so `docker logs` straight
+  # after `docker run -d` is always too early and the password would be lost
+  # (the container is recreated on every start, taking its log with it).
+  if (-not (Test-Path $marker)) {
     $line = Cmd "docker logs $Project 2>&1" | Select-String 'Generated initial admin password' | Select-Object -Last 1
-    $generated = ($line.ToString() -split '\s+')[-1]
-    Write-Host "    admin password (shown once): $generated" -ForegroundColor Yellow
-    Write-Host "    user: admin - change it in the UI, or rerun with -AdminPassword and delete data/config.yaml"
-    New-Item -ItemType File -Path $marker | Out-Null
+    if ($line) {
+      $generated = ($line.ToString() -split '\s+')[-1]
+      Write-Host "    admin password (shown once): $generated" -ForegroundColor Yellow
+      Write-Host "    user: admin - change it in the UI, or rerun with -AdminPassword and delete data/config.yaml"
+      New-Item -ItemType File -Path $marker | Out-Null
+    }
   }
   Say "ready: http://$Bind`:$Port  (user: admin)"
   Say 'logs: .\run.ps1 -Docker -Logs   stop: .\run.ps1 -Docker -Stop'
@@ -215,7 +236,7 @@ function Docker-Up {
 function Native-Build {
   Build-Frontend
   Embed-Frontend
-  Build-Backend 'windows' (Join-Path $Root 'backend/filebrowser.exe')
+  Build-Backend 'windows' (Get-NativeGoArch) (Join-Path $Root 'backend/filebrowser.exe')
 }
 
 function Native-Run {
@@ -226,10 +247,20 @@ function Native-Run {
   New-Item -ItemType Directory -Force -Path $runDir, $filesDir | Out-Null
   $cfg = Join-Path $runDir 'config.yaml'
   $created = Write-Config $cfg $Port '127.0.0.1' (Fwd (Join-Path $runDir 'filebrowser.sqlite')) (Fwd (Join-Path $runDir 'cache')) (Fwd $filesDir) 'files'
+  # -Port only reaches a config generated now; an existing one keeps its port,
+  # so report the port the server will really listen on instead of the flag.
+  $effectivePort = $Port
+  if (-not $created) {
+    $configPort = Get-ConfigPort $cfg
+    if ($configPort) { $effectivePort = $configPort }
+    if ($effectivePort -ne $Port) {
+      Write-Warning "run\config.yaml already exists and keeps port $effectivePort; -Port $Port was ignored (edit that file to change the port)"
+    }
+  }
   if ($created -and $AdminPassword -eq '') {
     Write-Host '    the server will print a generated admin password on first start (user: admin)' -ForegroundColor Yellow
   }
-  Say "running http://127.0.0.1:$Port  (Ctrl+C to stop)"
+  Say "running http://127.0.0.1:$effectivePort  (Ctrl+C to stop)"
   & $exe -c $cfg
   exit $LASTEXITCODE
 }
@@ -242,7 +273,7 @@ if ($Docker) {
   if ($Stop) { $null = Cmd "docker rm -f $Project >$($script:DevNull) 2>&1"; Say "stopped (data kept in $(Join-Path $Root 'data'))"; exit 0 }
   if ($Logs) { Invoke-Checked docker @('logs', '-f', $Project) 'docker logs'; exit 0 }
   if ($Save) {
-    if (-not (Test-Exit "docker image inspect $Image >$($script:DevNull) 2>&1")) { Docker-Build }
+    if ($Rebuild -or -not (Test-Exit "docker image inspect $Image >$($script:DevNull) 2>&1")) { Docker-Build }
     $tar = Join-Path $Root 'backend/dist/relay/filebrowser-relay-linux-amd64.tar'
     Invoke-Checked docker @('save', '-o', $tar, $Image) 'docker save'
     Say "saved $tar - on the server: docker load -i $(Split-Path -Leaf $tar)"; exit 0

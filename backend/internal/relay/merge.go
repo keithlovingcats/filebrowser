@@ -37,6 +37,7 @@ type MergeOptions struct {
 	DeleteParts        bool
 	DeleteWhileMerging bool
 	SkipManifestCheck  bool
+	Username           string // whoever starts it; only that user may read its status
 	Env                Env
 }
 
@@ -70,9 +71,9 @@ type mergeJob struct {
 	verified   int
 	totalParts int
 	err        *string
+	owner      string // username of the user who started the merge
 	cancel     context.CancelFunc
 	done       chan struct{}
-	startedAt  time.Time
 }
 
 func (j *mergeJob) status() *MergeStatus {
@@ -141,9 +142,15 @@ func (m *Manager) Merge(o MergeOptions) (*MergeStatus, error) {
 		return nil, errf(400, "缺少分片：%s", strings.Join(missing, ", "))
 	}
 	for i := range parts {
-		info, err := os.Stat(filepath.Join(realDir, parts[i].name))
+		// Lstat: a part must be a regular file. A symlink would be read (and,
+		// with deleteParts, removed) through to whatever it points at, which is
+		// a way around per-path access rules the normal download path enforces.
+		info, err := os.Lstat(filepath.Join(realDir, parts[i].name))
 		if err != nil {
 			return nil, errf(404, "分片 %s 不存在", parts[i].name)
+		}
+		if !info.Mode().IsRegular() {
+			return nil, errf(400, "分片 %s 不是普通文件", parts[i].name)
 		}
 		if info.Size() == 0 {
 			return nil, errf(400, "分片 %s 是空文件", parts[i].name)
@@ -181,11 +188,26 @@ func (m *Manager) Merge(o MergeOptions) (*MergeStatus, error) {
 	ctx, cancel := context.WithCancel(m.ctx)
 	job := &mergeJob{
 		id: id, outputName: o.OutputName, state: MergeRunning, total: total,
-		totalParts: len(parts), cancel: cancel, done: make(chan struct{}), startedAt: time.Now(),
+		totalParts: len(parts), cancel: cancel, done: make(chan struct{}), owner: o.Username,
 	}
-	// Replace the previous finished/failed job's record.
+	// Replace the previous finished/failed job's record. Its goroutine is
+	// awaited WITHOUT runner.mu: its deferred recoverMergePanic takes the same
+	// lock, so waiting with the lock held would deadlock every merge endpoint
+	// if it panicked after leaving MergeRunning.
 	if runner.job != nil && runner.job.state != MergeRunning && runner.job.done != nil {
-		<-runner.job.done
+		done := runner.job.done
+		runner.mu.Unlock()
+		<-done
+		runner.mu.Lock()
+		if m.closed.Load() {
+			cancel()
+			return nil, errf(503, "服务正在关闭")
+		}
+		// Another merge may have been started while the lock was released.
+		if runner.job != nil && runner.job.state == MergeRunning {
+			cancel()
+			return nil, errf(409, "已有一个合并在进行，请等它结束")
+		}
 	}
 	runner.job = job
 
@@ -195,13 +217,18 @@ func (m *Manager) Merge(o MergeOptions) (*MergeStatus, error) {
 	return job.status(), nil
 }
 
-// MergeStatus returns the job with the given id.
-func (m *Manager) MergeStatus(id string) (*MergeStatus, error) {
+// MergeStatus returns the job with the given id. Only the user who started it
+// may read it: the random id is the only capability the request carries, and
+// another user's output name and sizes are none of our business.
+func (m *Manager) MergeStatus(id, username string) (*MergeStatus, error) {
 	runner := m.merges
 	runner.mu.Lock()
 	defer runner.mu.Unlock()
 	if id == "" || runner.job == nil || runner.job.id != id {
 		return nil, errf(404, "合并任务不存在")
+	}
+	if runner.job.owner != username {
+		return nil, errf(403, "这不是你的合并任务")
 	}
 	return runner.job.status(), nil
 }
@@ -238,6 +265,10 @@ func parseMergeParts(names []string) ([]mergePart, string, error) {
 			return nil, "", errf(400, "选中的分片基础文件名不一致：%s 和 %s", base, b)
 		}
 		idx := partIndexOfPart(name)
+		if idx < 1 {
+			// .part0000 would index Hashes[-1] later; the numbering starts at 1.
+			return nil, "", errf(400, "%s 不是分片文件（序号应从 .part0001 开始）", name)
+		}
 		if prev, dup := seen[idx]; dup {
 			return nil, "", errf(400, "分片 %s 和 %s 序号重复", prev, name)
 		}
@@ -257,12 +288,22 @@ func hasPart(parts []mergePart, index int) bool {
 	return false
 }
 
+// partsSurvival says what happened to the part files when a merge stopped.
+// "分片保持原样" is a lie once deleteWhileMerging has been deleting the parts it
+// already merged in, and the user would go looking for files that are gone.
+func partsSurvival(deleteWhileMerging bool) string {
+	if deleteWhileMerging {
+		return "已并入的分片已删除，其余保持原样"
+	}
+	return "分片保持原样"
+}
+
 // runMerge concatenates the parts into output.merging while hashing each one
 // against the manifest, then renames the result into place (FR-23, FR-25).
 func (m *Manager) runMerge(ctx context.Context, job *mergeJob, parts []mergePart, realDir, dirIndexPath string, idx Index, mf *Manifest, deleteParts, deleteWhileMerging bool) {
 	defer m.wg.Done()
 	defer close(job.done)
-	defer m.recoverMergePanic(job)
+	defer m.recoverMergePanic(job, deleteWhileMerging)
 
 	tmpPath := filepath.Join(realDir, job.outputName+mergingSuffix)
 	outPath := filepath.Join(realDir, job.outputName)
@@ -290,7 +331,17 @@ func (m *Manager) runMerge(ctx context.Context, job *mergeJob, parts []mergePart
 			return
 		}
 		m.updateMerge(job, func(j *mergeJob) { j.current = p.index })
-		f, err := os.Open(filepath.Join(realDir, p.name))
+		// Checked again here: the part may have been swapped for a symlink
+		// since Merge() validated the request.
+		partPath := filepath.Join(realDir, p.name)
+		if info, lerr := os.Lstat(partPath); lerr != nil {
+			fail(fmt.Sprintf("无法读取第 %d 片：%v", p.index, lerr))
+			return
+		} else if !info.Mode().IsRegular() {
+			fail(fmt.Sprintf("第 %d 片不是普通文件", p.index))
+			return
+		}
+		f, err := os.Open(partPath)
 		if err != nil {
 			fail(fmt.Sprintf("无法读取第 %d 片：%v", p.index, err))
 			return
@@ -321,7 +372,7 @@ func (m *Manager) runMerge(ctx context.Context, job *mergeJob, parts []mergePart
 		f.Close()
 		sum := hex.EncodeToString(h.Sum(nil))
 		if mf != nil && mf.Hashes[p.index-1] != nil && *mf.Hashes[p.index-1] != sum {
-			fail(fmt.Sprintf("第 %d 片 SHA256 不一致，合并已中止；分片保持原样", p.index))
+			fail(fmt.Sprintf("第 %d 片 SHA256 不一致，合并已中止；%s", p.index, partsSurvival(deleteWhileMerging)))
 			return
 		}
 		m.updateMerge(job, func(j *mergeJob) { j.verified++ })
@@ -348,6 +399,13 @@ func (m *Manager) runMerge(ctx context.Context, job *mergeJob, parts []mergePart
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmpPath)
 		m.finishMerge(job, fmt.Sprintf("写入临时文件失败：%v", err))
+		return
+	}
+	// The existence check in Merge() is long past for a big merge, and rename
+	// replaces whatever is at outPath: re-check right before, so a file created
+	// meanwhile (upload, sync, another relay part) is not silently clobbered.
+	if _, err := os.Lstat(outPath); err == nil {
+		fail(fmt.Sprintf("目标文件 %s 在合并期间被创建，不覆盖；请改名后重新合并", job.outputName))
 		return
 	}
 	if err := os.Rename(tmpPath, outPath); err != nil {
@@ -388,12 +446,12 @@ func (m *Manager) finishMerge(job *mergeJob, msg string) {
 }
 
 // recoverMergePanic turns a panic in the merge goroutine into a job error.
-func (m *Manager) recoverMergePanic(job *mergeJob) {
+func (m *Manager) recoverMergePanic(job *mergeJob, deleteWhileMerging bool) {
 	if r := recover(); r != nil {
 		logger.Errorf("[relay] merge panic id=%s: %v\n%s", job.id, r, debug.Stack())
 		m.updateMerge(job, func(j *mergeJob) {
 			j.state = MergeError
-			msg := "合并时发生内部错误，分片保持原样"
+			msg := "合并时发生内部错误；" + partsSurvival(deleteWhileMerging)
 			j.err = &msg
 		})
 	}

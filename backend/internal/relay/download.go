@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -36,6 +37,11 @@ type blockedAddressError struct{ err error }
 
 func (e *blockedAddressError) Error() string { return e.err.Error() }
 func (e *blockedAddressError) Unwrap() error { return e.err }
+
+// readStallTimeout is how long an attempt may go without receiving a single
+// byte before it is abandoned as retryable (see downloadPart). A variable so
+// tests can shorten it.
+var readStallTimeout = 60 * time.Second
 
 // probeResult is what the 1-byte Range request reveals about the upstream file.
 type probeResult struct {
@@ -197,10 +203,12 @@ func probe(ctx context.Context, client *http.Client, rawURL string, headers map[
 	if err != nil {
 		return nil, errf(400, "链接格式无效: %v", err)
 	}
-	req.Header.Set("Range", "bytes=0-0")
-	req.Header.Set("Accept-Encoding", "identity")
 	req.Header.Set("User-Agent", userAgent)
 	applyHeaders(req, headers)
+	// Fixed after the user's headers: a custom Range or Accept-Encoding would
+	// fetch the wrong bytes. User-Agent stays overridable on purpose.
+	req.Header.Set("Range", "bytes=0-0")
+	req.Header.Set("Accept-Encoding", "identity")
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -270,6 +278,15 @@ func downloadPart(ctx context.Context, client *http.Client, t *Task, part int, t
 	start, end := t.PartRange(part)
 	partLen := end - start + 1
 
+	// A planted symlink at the .tmp name (predictable from the manifest) would
+	// be resumed from and appended to through the link; drop it first, the way
+	// merge.go does for its .merging file.
+	if info, err := os.Lstat(tmpPath); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		if err := os.Remove(tmpPath); err != nil {
+			return "", errf(500, "无法清理分片临时文件: %v", err)
+		}
+	}
+
 	offset, err := resumeOffset(tmpPath, partLen)
 	if err != nil {
 		return "", errf(500, "检查 .tmp 失败: %v", err)
@@ -286,14 +303,21 @@ func downloadPart(ctx context.Context, client *http.Client, t *Task, part int, t
 		return hex.EncodeToString(h.Sum(nil)), nil
 	}
 
+	// The attempt gets its own context so the stall timer below can abort it
+	// without looking like a user Cancel (runDownload checks the parent ctx).
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.URL, nil)
 	if err != nil {
 		return "", errf(400, "链接格式无效: %v", err)
 	}
-	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start+offset, end))
-	req.Header.Set("Accept-Encoding", "identity")
 	req.Header.Set("User-Agent", userAgent)
 	applyHeaders(req, t.Headers)
+	// Fixed after the user's headers: a custom Range or Accept-Encoding would
+	// fetch the wrong bytes. User-Agent stays overridable on purpose.
+	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start+offset, end))
+	req.Header.Set("Accept-Encoding", "identity")
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -323,11 +347,24 @@ func downloadPart(ctx context.Context, client *http.Client, t *Task, part int, t
 	}
 	defer f.Close()
 
+	// The client has no overall timeout (parts are multi-gigabyte), so give up
+	// on an attempt that receives nothing for readStallTimeout: a CDN that
+	// sends the headers and then stalls would keep the task in downloading
+	// forever otherwise. Cancelling the attempt context makes the blocked Read
+	// return; the failure is retryable like any other dropped connection.
+	var stalled atomic.Bool
+	stall := time.AfterFunc(readStallTimeout, func() {
+		stalled.Store(true)
+		cancel()
+	})
+	defer stall.Stop()
+
 	buf := make([]byte, 1<<20)
 	var written int64
 	for {
 		n, rerr := resp.Body.Read(buf)
 		if n > 0 {
+			stall.Reset(readStallTimeout)
 			if _, werr := f.Write(buf[:n]); werr != nil {
 				return "", diskWriteError(filepath.Dir(tmpPath), werr)
 			}
@@ -344,6 +381,9 @@ func downloadPart(ctx context.Context, client *http.Client, t *Task, part int, t
 			break
 		}
 		if rerr != nil {
+			if stalled.Load() {
+				return "", retryable(errf(502, "上游 %s 内没有发送任何数据，本片将重试", readStallTimeout))
+			}
 			return "", retryable(errf(502, "读取上游数据中断: %v", rerr))
 		}
 	}

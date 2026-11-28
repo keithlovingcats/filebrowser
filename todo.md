@@ -193,7 +193,7 @@ Windows 上的 filebrowser（同一份代码编译的 exe，在 config.yaml 里�
 | POST | /api/relay/cancel | 取消任务并清理 | 管理员（`withAdmin`） |
 | GET | /api/relay/status | 查询任务状态、进度、剩余空间 | 管理员（`withAdmin`） |
 | POST | /api/relay/merge | 提交合并任务（分片列表、是否删除分片） | 登录用户，且对该 source 有 `create` 权限（勾选删除分片时要 `delete`） |
-| GET | /api/relay/merge/status | 查询合并进度和结果 | 同 merge |
+| GET | /api/relay/merge/status | 查询合并进度和结果 | 登录用户，且必须是发起这次合并的同一个用户（读别人的作业 403） |
 
 路径用 `relay` 而不是 `chunk`：Quantum 前端已经有 chunked download（浏览器端分块下载，设置项 `downloadChunkSizeMb`，函数 `chunkedRangeDownloadToBlob`），再用 `chunk` 会让两个概念在代码里混在一起。分片文件名仍是 `.partNNNN`，不受影响。路由集中在 `backend/internal/web/httpRouter.go` 的 `configureHTTPRouter` 一个函数里，用 Go 1.22 的 `http.ServeMux` 写法，加 9 行即可；handler 签名固定为 `func(w, r, d *Context) (int, error)`。
 
@@ -278,6 +278,7 @@ Windows 上的 filebrowser（同一份代码编译的 exe，在 config.yaml 里�
 - 额外覆盖的决策和需求：D-01（`TestETagChangeIsFatal`，ETag 变化直接 error 且不重试）、D-05（`TestSingleTaskAndNameClash`）、D-06（`TestDiskSpaceGuard`）、FR-04 预览（`TestDryRunWritesNothing`）、FR-14（`TestCancelCleansUp`）、FR-16（`TestChangeURLChecksSize`）、FR-17（`TestRedownloadConfirmedPart`）。
 - `TestRelayHTTPFlow` 用真实的 `indexing.Index` 走完 start 到 finished 的全流程，验证 `GetRealPathForMutation` 路径解析和 handler 全链路。该测试的 source 设了 `IndexingDisabled`，所以 `RefreshDirectory` 在这里是空操作：上游 `indexing.Initialize` 被同步调用时，`setupMultiScanner` 与它启动的调度器 goroutine 之间存在数据竞争（生产环境用 `go Initialize` 启动所以不暴露），禁用索引才能稳定避开。FR-33 的真实刷新效果留给 T16 在真实部署上验证。
 - M3 完成后已覆盖：T1 的合并部分（`TestMergeHappyPath`，真实浏览器也验证过）、T5（`TestMergeRefusesMissingParts`，弹窗组件测试和真实浏览器都验证了缺片提示）、T6（`TestMergeAbortsOnHashMismatch`，中止、指出序号、删 `.merging`、分片不动）、T7（`TestMergeWithoutManifestNeedsConfirmation`，后端 428，弹窗二次确认）、T12（`TestRedownloadConfirmedPart`）、T14（`TestMergeRefusesExistingTargetAndBadNames`）、T15（`TestRelayMergeHTTP`，无 `create` 被拒、勾了删除却无 `delete` 被拒）。
+- 2026-11-28 全量 code review 之后的回归测试（`backend/internal/relay/regressions_test.go`、`backend/internal/web/relay_fixes_test.go`）：损坏的 `relay-task.json` 不再阻止启动（改名为 `.bad`）、`beginPartLocked` 写盘失败时恢复原状态、source 失效后仍可取消任务、上游停滞超过 `readStallTimeout` 按可重试错误处理、换链接时 ETag/Last-Modified 变化返回 422、溢出的 `chunkSizeMB`/`reserveMB` 和异常大的上游大小返回 400 而不是 panic、`.part0000` 与符号链接分片被拒绝、合并期间新建的同名文件不被覆盖、跨主机重定向不转发自定义 Header、`.tmp` 是符号链接时先删除、重试回到 0 字节时进度归零、`Start`/`ChangeURL` 探测期间 `Status()` 不被阻塞；web 层：缺省 `reserveMB` 取 D-03 默认值、source 只读时仍可取消、经符号链接进入 deny 目录的合并返回 403。
 - T2 和 T16 由 `scripts/e2e-relay.sh` 在 Linux 容器里用真实产物和公网文件验证通过（见 M5）；T10 的 Windows 运行时部分仍需实机。开发时本机无法用回环地址做下载测试（SSRF 防护会正确拒绝），所以演练脚本用 Docker 加公网文件。
 
 **验收标准**：
@@ -357,7 +358,7 @@ Windows 上的 filebrowser（同一份代码编译的 exe，在 config.yaml 里�
 
 | 编号 | 决策 | 默认值 |
 | --- | --- | --- |
-| D-01 | ETag 怎么比对 | 每次 Range 请求收到响应头后、读 body 之前，先比对 `Content-Range` 的总大小与任务记录的 `size`、`ETag` 与记录的 `etag`。任一不一致就不读 body，直接进入 error，提示“上游文件已变化，请重新开始任务”。不用 `If-Match`，避免依赖上游对条件请求的支持。上游没有 ETag 时比对 `Last-Modified`；两者都没有时只比对总大小，页面提示“上游未提供 ETag，无法保证文件未变化”。更换链接（FR-16）时重新探测并重新记录 `etag`、`lastModified`，之后只和新的比 |
+| D-01 | ETag 怎么比对 | 每次 Range 请求收到响应头后、读 body 之前，先比对 `Content-Range` 的总大小与任务记录的 `size`、`ETag` 与记录的 `etag`。任一不一致就不读 body，直接进入 error，提示“上游文件已变化，请重新开始任务”。不用 `If-Match`，避免依赖上游对条件请求的支持。上游没有 ETag 时比对 `Last-Modified`；两者都没有时只比对总大小，页面提示“上游未提供 ETag，无法保证文件未变化”。更换链接（FR-16）时重新探测：新旧 `etag`（两边都没有时比 `lastModified`）都存在且不一致就返回 422，提示“新链接的文件已变化，请重新开始任务”——换链接只用于签名过期，不是换文件；一致或无法比较时重新记录 `etag`、`lastModified`，之后只和新的比 |
 | D-02 | 哪些错误自动重试，怎么退避 | 自动重试：网络错误（连接重置、EOF、超时）、HTTP 408、425、429、500、502、503、504。不自动重试，直接进入 error：401、403（提示更换链接）、404、410 和其他 4xx。416 说明 `.tmp` 已失效，删掉 `.tmp` 从头下当前片，这算一次重试。磁盘写入失败（ENOSPC）不重试，直接 error 并提示剩余空间。退避 5 秒、10 秒、20 秒，每次重试前按 FR-18 续传。重试计数按片算，手动重试时清零 |
 | D-03 | 预留空间和安全系数配在哪 | v1 不加 config.yaml 字段，不改 `settings` 结构体。做成页面输入项，默认预留 1024 MB、系数 50%，随任务存进状态文件。分片大小在 `start` 时算定并写入状态文件和 manifest，之后不再变 |
 | D-04 | 文件名怎么过滤 | 来源优先级：`Content-Disposition` 的 `filename*`（RFC 5987）、再 `filename`、再 URL 路径最后一段（URL 解码后）、都没有就用 `download`。过滤步骤按顺序：取最后一个 `/` 或 `\` 之后的部分；把 `< > : " \| ? *`、`/`、`\` 和控制字符（0x00 到 0x1F）替换为 `_`；去掉首尾的空格和点；按 UTF-8 字节超过 200 时截断且不切断多字节字符；最后过一遍 `utils.SanitizePath`。结果为空、`.` 或 `..` 时用 `download`。页面有“文件名”输入项，预填过滤后的名字，可改，改后同样过滤 |
@@ -466,7 +467,7 @@ Windows 上的 filebrowser（同一份代码编译的 exe，在 config.yaml 里�
 - 请求体和响应体都是 JSON，字段名 camelCase。
 - 错误沿用 Quantum 现有格式：HTTP 状态码加 `{"status": <状态码>, "message": "<可读中文>"}`。
 - 常用状态码：400 参数错误或磁盘空间不足；403 非管理员或无权限；404 source 或分片不存在；409 已有未完成任务（`start`）、当前状态不允许该操作、或已有合并任务；422 上游探测失败（不支持 Range、文件已变化、总大小不一致）。
-- 下载类接口全部挂 `withAdmin`；`merge` 和 `merge/status` 挂 `withUser` 并按 FR-29 检查 source 权限。
+- 下载类接口全部挂 `withAdmin`；`merge` 和 `merge/status` 挂 `withUser` 并按 FR-29 检查 source 权限。`merge/status` 还要匹配发起者：作业创建时记下 `MergeOptions.Username`，只有同一个用户名能读（不匹配 403）。随机 id 只是定位用的能力凭证，不是权限——合并输出的文件名和总大小不该被别的登录用户读到。
 - 下面的示例延续 18.2 的任务。
 
 **POST /api/relay/start**
@@ -523,7 +524,7 @@ Windows 上的 filebrowser（同一份代码编译的 exe，在 config.yaml 里�
 
 **POST /api/relay/url**
 
-请求 `{"url": "https://...", "headers": {...}}`，`headers` 可选，传了整体替换，不传保留。响应 200 `{"state": "error", "size": 25769803776}`，`state` 保持不变。副作用：对新链接做 `bytes=0-0` 探测，总大小必须等于任务的 `size`，否则 422；重新记录 `etag`、`lastModified`（D-01）；`.tmp` 保留。状态是 downloading 或 finished 时返回 409。
+请求 `{"url": "https://...", "headers": {...}}`，`headers` 可选，传了整体替换，不传保留。响应 200 `{"state": "error", "size": 25769803776}`，`state` 保持不变。副作用：对新链接做 `bytes=0-0` 探测，总大小必须等于任务的 `size`，否则 422；新旧 `etag`（都没有时比 `lastModified`）都存在且不一致也返回 422（D-01）；然后重新记录 `etag`、`lastModified`；`.tmp` 保留。状态是 downloading 或 finished 时返回 409。
 
 **POST /api/relay/cancel**：无请求体。响应 200 `{"state": "cancelled"}`。任何状态都可以取消：停止后台 goroutine，删除 `.tmp`、未确认的分片、manifest 和状态文件；`finished` 时只删状态文件。
 

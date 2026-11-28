@@ -43,7 +43,7 @@
   </div>
 
   <div class="card-actions">
-    <button v-if="phase === 'form'" type="button" class="button button--flat button--grey" @click="close">
+    <button v-if="phase === 'form'" type="button" class="button button--flat button--grey" :disabled="busy" @click="close">
       {{ $t("general.cancel") }}
     </button>
     <button v-else type="button" class="button button--flat button--grey" @click="close">
@@ -64,6 +64,22 @@ import { getHumanReadableFilesize } from "@/utils/filesizes.js";
 
 const PART_SUFFIX = /\.part(\d{4})$/i;
 const POLL_MS = 500;
+
+// The message of a failed API call for display. fetchURL throws an HttpError
+// whose message is the raw response body, i.e. the backend's {"status","message"}
+// envelope; unwrap it. Anything else (network error, plain text) is returned as is.
+function errorText(err) {
+  const raw = err instanceof Error ? err.message : String(err ?? "");
+  try {
+    const body = JSON.parse(raw);
+    if (body && typeof body === "object" && typeof body.message === "string") {
+      return body.message;
+    }
+  } catch {
+    // Not an API envelope.
+  }
+  return raw;
+}
 
 // Splits "dir/name.part0007" into { dir, name, index, base }.
 function describePart(path, name, source) {
@@ -90,6 +106,13 @@ export default {
     return {
       phase: "form",
       busy: false,
+      // Set once the prompt is dismissed: the merge request or a poll may still
+      // be in flight, and their continuations must not touch a dead prompt.
+      closed: false,
+      // Sequence number of the latest status request; responses to older ones
+      // are dropped (a slow "running" landing after "done" used to turn the
+      // success panel into "failed").
+      pollSeq: 0,
       deleteParts: false,
       deleteWhileMerging: false,
       outputName: "",
@@ -164,6 +187,7 @@ export default {
     },
   },
   beforeUnmount() {
+    this.closed = true;
     this.stopPolling();
   },
   methods: {
@@ -171,6 +195,7 @@ export default {
       return getHumanReadableFilesize(Number(bytes) || 0);
     },
     close() {
+      this.closed = true;
       // Closing only stops the progress display; a running merge continues on
       // the server and its output appears on the next listing refresh.
       this.stopPolling();
@@ -198,6 +223,10 @@ export default {
       } catch (error) {
         // No manifest: ask once, then retry with verification skipped (FR-22).
         if (error?.status === 428) {
+          if (this.closed) {
+            // Dismissed while the request was in flight: no prompt to ask in.
+            return;
+          }
           const confirmed = await this.confirmWithoutManifest();
           if (confirmed) {
             try {
@@ -214,14 +243,31 @@ export default {
       }
     },
     async submit(request) {
-      this.status = await relayApi.merge(request);
+      const status = await relayApi.merge(request);
+      if (this.closed) {
+        // Dismissed while the request was in flight: the merge (if it started)
+        // runs on the server and its output shows on the next listing refresh;
+        // never poll or repaint a prompt that no longer exists.
+        return;
+      }
+      this.status = status;
       this.phase = "running";
       this.startPolling();
     },
     confirmWithoutManifest() {
       return new Promise((resolve) => {
+        const answer = (value) => {
+          // Resolve before closing: closeTopPrompt runs this prompt's `cancel`
+          // hook, and settling it afterwards would turn "yes" into "no".
+          resolve(value);
+          mutations.closeTopPrompt();
+        };
         mutations.showPrompt({
           name: "generic",
+          // Esc and the X button close the prompt without clicking a button, and
+          // the store only calls `cancel` on close - so resolve(false) here too,
+          // or the await in start() hangs and `busy` stays true forever.
+          cancel: () => resolve(false),
           props: {
             title: this.$t("mergeParts.noManifestTitle"),
             body: this.$t("mergeParts.noManifest"),
@@ -229,18 +275,12 @@ export default {
               {
                 label: this.$t("general.cancel"),
                 className: "button--grey",
-                action: () => {
-                  mutations.closeTopPrompt();
-                  resolve(false);
-                },
+                action: () => answer(false),
               },
               {
                 label: this.$t("mergeParts.start"),
                 className: "button--red",
-                action: () => {
-                  mutations.closeTopPrompt();
-                  resolve(true);
-                },
+                action: () => answer(true),
               },
             ],
           },
@@ -252,24 +292,38 @@ export default {
       this.pollTimer = setInterval(() => this.refresh(), POLL_MS);
     },
     stopPolling() {
+      // Also invalidates whichever request is still in flight (see refresh()).
+      this.pollSeq += 1;
       if (this.pollTimer) {
         clearInterval(this.pollTimer);
         this.pollTimer = null;
       }
     },
     async refresh() {
+      // Only the newest request may write the status: setInterval does not wait
+      // for the previous poll, and a slow "running" answer landing after "done"
+      // used to turn the success panel into "failed".
+      const seq = ++this.pollSeq;
+      let status;
       try {
-        this.status = await relayApi.mergeStatus(this.status.id);
+        status = await relayApi.mergeStatus(this.status.id);
       } catch (error) {
+        if (seq !== this.pollSeq) {
+          return;
+        }
         this.stopPolling();
-        this.status = { ...this.status, state: "error", error: error?.message || String(error) };
+        this.status = { ...this.status, state: "error", error: errorText(error) };
         this.phase = "done";
         return;
       }
-      if (this.status.state !== "running") {
+      if (seq !== this.pollSeq) {
+        return;
+      }
+      this.status = status;
+      if (status.state !== "running") {
         this.stopPolling();
         this.phase = "done";
-        if (this.status.state === "done") {
+        if (status.state === "done") {
           mutations.setReload(true);
         }
       }

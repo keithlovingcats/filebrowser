@@ -109,6 +109,25 @@ func TestToolAccessMapRejectsUnknownToolID(t *testing.T) {
 	}
 }
 
+// A per-user map that still carries the admin-only tool (older frontends put
+// it into every save) must decode, otherwise the whole user save is a 400.
+func TestToolAccessMapAcceptsAdminOnlyToolID(t *testing.T) {
+	t.Parallel()
+
+	var m ToolAccessMap
+	if err := json.Unmarshal([]byte(`{"fileWatcher":true,"relayDownload":true}`), &m); err != nil {
+		t.Fatalf("admin-only tool id must decode: %v", err)
+	}
+	if !m[ToolRelayDownload] || !m[ToolFileWatcher] {
+		t.Fatalf("decoded map = %v", m)
+	}
+	for _, id := range AllToolIDs {
+		if id == ToolRelayDownload {
+			t.Fatal("admin-only tools are not part of the policy catalog")
+		}
+	}
+}
+
 func TestUserToolAccessJSONRoundTrip(t *testing.T) {
 	t.Parallel()
 

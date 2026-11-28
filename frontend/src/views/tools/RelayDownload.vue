@@ -316,6 +316,7 @@ import { notify } from "@/notify/index.ts";
 import ProgressBar from "@/components/ProgressBar.vue";
 import Errors from "@/views/Errors.vue";
 import { getHumanReadableFilesize } from "@/utils/filesizes.js";
+import { copyToClipboard } from "@/utils/clipboard.js";
 import { goToItem } from "@/utils/url.js";
 
 const NO_TASK = Object.freeze({ state: "none", confirmed: [], hashes: [] });
@@ -345,6 +346,9 @@ export default {
       preview: null,
       busy: false,
       pollTimer: null,
+      // Sequence number of the latest status request; responses to older ones
+      // are dropped so a slow poll cannot overwrite the answer of an action.
+      pollSeq: 0,
       startNext: true,
       showChangeUrl: false,
       newUrl: "",
@@ -453,19 +457,30 @@ export default {
       }, POLL_MS);
     },
     stopPolling() {
+      // Also invalidates whichever request is still in flight (see refresh()).
+      this.pollSeq += 1;
       if (this.pollTimer) {
         clearInterval(this.pollTimer);
         this.pollTimer = null;
       }
     },
     async refresh(quiet = false) {
+      // Only the newest request may write the status: a poll sent before an
+      // action must not overwrite the refresh that follows it.
+      const seq = ++this.pollSeq;
+      let status;
       try {
-        this.status = await relayApi.status();
+        status = await relayApi.status();
       } catch (error) {
-        if (!quiet) {
+        if (!quiet && seq === this.pollSeq) {
           notify.showError(error?.message || String(error));
         }
+        return;
       }
+      if (seq !== this.pollSeq) {
+        return;
+      }
+      this.status = status;
     },
     // Headers are typed one per line as "Name: Value" and sent as a JSON object.
     parseHeaders() {
@@ -508,12 +523,15 @@ export default {
       return "";
     },
     buildOptions(dryRun) {
+      // Whole MB only: the backend decodes these into ints and would reject a
+      // fraction as "not valid JSON".
+      const wholeMB = (value) => Math.round(Math.max(0, Number(value) || 0));
       const options = {
         url: this.form.url,
         source: this.form.source,
         dir: this.form.dir,
-        chunkSizeMB: Math.max(0, Number(this.form.chunkSizeMB) || 0),
-        reserveMB: Math.max(0, Number(this.form.reserveMB) || 0),
+        chunkSizeMB: wholeMB(this.form.chunkSizeMB),
+        reserveMB: wholeMB(this.form.reserveMB),
         safetyFactor: Math.min(100, Math.max(0, Number(this.form.safetyFactor) || 0)) / 100,
         dryRun,
       };
@@ -647,16 +665,12 @@ export default {
     clearFinished() {
       this.run(() => relayApi.cancel());
     },
-    async copyHash() {
+    // The shared helper falls back to execCommand on insecure origins (http:// by
+    // IP or LAN), where navigator.clipboard does not exist.
+    copyHash() {
       const hash = this.status.currentPart?.sha256;
-      if (!hash) {
-        return;
-      }
-      try {
-        await navigator.clipboard.writeText(hash);
-        notify.showSuccess(this.$t("relay.copied"));
-      } catch {
-        notify.showError(this.$t("relay.copyFailed"));
+      if (hash) {
+        copyToClipboard(hash);
       }
     },
   },

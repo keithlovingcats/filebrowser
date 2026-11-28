@@ -76,7 +76,9 @@ func relayEnv(d *Context, source string) (*indexing.Index, relay.Env, error) {
 }
 
 // relayAccess enforces the per-path access rules on the relay directory, the
-// same check ResourcePostHandler applies before creating files.
+// same two checks ResourcePostHandler applies before creating files: on the
+// index path, and on the symlink-resolved real path (DENY rules apply to the
+// target of a link, not only to the link itself).
 func relayAccess(d *Context, idx *indexing.Index, env relay.Env, dir string) error {
 	clean, err := utils.SanitizePath(dir)
 	if err != nil {
@@ -84,6 +86,13 @@ func relayAccess(d *Context, idx *indexing.Index, env relay.Env, dir string) err
 	}
 	indexPath := utils.IndexPathFromNormalized(utils.JoinScopedIndexPath(env.UserScope, clean), true)
 	if !state.AccessPermitted(idx.Path, indexPath, d.User.Username) {
+		return &relay.Error{Status: http.StatusForbidden, Message: "没有权限访问目录 " + dir}
+	}
+	realDir, _, err := relay.ResolveDir(env.Idx, env.UserScope, dir)
+	if err != nil {
+		return &relay.Error{Status: http.StatusForbidden, Message: "目录不在允许的范围内"}
+	}
+	if !state.AccessPermittedAtRealPath(idx, d.User.Username, realDir, true) {
 		return &relay.Error{Status: http.StatusForbidden, Message: "没有权限访问目录 " + dir}
 	}
 	return nil
@@ -135,7 +144,7 @@ type relayStartRequest struct {
 	Dir          string            `json:"dir"`
 	Name         string            `json:"name"`
 	ChunkSizeMB  int               `json:"chunkSizeMB"`
-	ReserveMB    int               `json:"reserveMB"`
+	ReserveMB    *int              `json:"reserveMB"` // nil = the D-03 default
 	SafetyFactor float64           `json:"safetyFactor"`
 	DryRun       bool              `json:"dryRun"`
 }
@@ -165,6 +174,10 @@ func relayStartHandler(w http.ResponseWriter, r *http.Request, d *Context) (int,
 	if err = relayAccess(d, idx, env, req.Dir); err != nil {
 		return relayErr(err)
 	}
+	reserveMB := relay.DefaultReserveMB // omitted reserveMB means the D-03 default
+	if req.ReserveMB != nil {
+		reserveMB = *req.ReserveMB
+	}
 	res, err := m.Start(r.Context(), relay.StartOptions{
 		URL:          strings.TrimSpace(req.URL),
 		Headers:      req.Headers,
@@ -172,7 +185,7 @@ func relayStartHandler(w http.ResponseWriter, r *http.Request, d *Context) (int,
 		Dir:          req.Dir,
 		Name:         req.Name,
 		ChunkSizeMB:  req.ChunkSizeMB,
-		ReserveMB:    req.ReserveMB,
+		ReserveMB:    reserveMB,
 		SafetyFactor: req.SafetyFactor,
 		DryRun:       req.DryRun,
 		Env:          env,
@@ -284,12 +297,15 @@ func relayCancelHandler(w http.ResponseWriter, r *http.Request, d *Context) (int
 	if err != nil {
 		return http.StatusInternalServerError, err
 	}
-	env, err := relayTaskEnv(d, m)
-	if err != nil {
-		return relayErr(err)
-	}
-	if err := relayPerm(d, m.Status().Source, "delete"); err != nil {
-		return relayErr(err)
+	// Cancel must keep working when the task's source or directory no longer
+	// resolves (source removed or set read-only, scope changed): the single
+	// task slot would stay occupied and Start would answer 409 forever. File
+	// cleanup is best effort in that case (Manager.Cancel skips it).
+	env, envErr := relayTaskEnv(d, m)
+	if envErr == nil {
+		if err = relayPerm(d, m.Status().Source, "delete"); err != nil {
+			return relayErr(err)
+		}
 	}
 	if err := m.Cancel(env); err != nil {
 		return relayErr(err)
@@ -360,6 +376,7 @@ func relayMergeHandler(w http.ResponseWriter, r *http.Request, d *Context) (int,
 		DeleteParts:        req.DeleteParts,
 		DeleteWhileMerging: req.DeleteWhileMerging,
 		SkipManifestCheck:  req.SkipManifestCheck,
+		Username:           d.User.Username,
 		Env:                env,
 	})
 	if err != nil {
@@ -373,7 +390,7 @@ func relayMergeStatusHandler(w http.ResponseWriter, r *http.Request, d *Context)
 	if err != nil {
 		return http.StatusInternalServerError, err
 	}
-	res, err := m.MergeStatus(r.URL.Query().Get("id"))
+	res, err := m.MergeStatus(r.URL.Query().Get("id"), d.User.Username)
 	if err != nil {
 		return relayErr(err)
 	}

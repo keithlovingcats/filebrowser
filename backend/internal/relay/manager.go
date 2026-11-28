@@ -52,12 +52,20 @@ func newManager(ctx context.Context, client *http.Client) (*Manager, error) {
 
 	t, err := loadTask()
 	if err != nil {
-		return nil, fmt.Errorf("relay: 读取状态文件失败: %w", err)
+		// A broken state file must not keep the whole server from starting:
+		// park it next to itself and carry on without a task.
+		logger.Errorf("[relay] %v; moving the state file aside and starting without a task", err)
+		if renameErr := os.Rename(statePath(), statePath()+".bad"); renameErr != nil && !errors.Is(renameErr, os.ErrNotExist) {
+			logger.Warningf("[relay] could not move the broken state file: %v", renameErr)
+		}
+		t = nil
 	}
 	if t != nil {
 		t.recover()
 		if err := writeJSONAtomic(statePath(), t); err != nil {
-			return nil, fmt.Errorf("relay: 写入状态文件失败: %w", err)
+			// Not fatal: the recovered task is in memory and every later
+			// change persists it again.
+			logger.Warningf("[relay] 写入状态文件失败（下次变更时重试）: %v", err)
 		}
 		m.task = t
 		logger.Infof("[relay] restored task %q state=%s part=%d/%d", t.Name, t.State, t.Current, t.Total)
@@ -257,28 +265,50 @@ type StartResult struct {
 	FreeBytes uint64 `json:"freeBytes"`
 }
 
+// hasUnfinishedTask reports whether the single task slot is occupied.
+func (m *Manager) hasUnfinishedTask() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.task != nil && m.task.State != StateFinished
+}
+
 // Start probes the upstream and creates the task (FR-02..FR-05, D-03, D-05).
 // With DryRun it only reports what would happen and writes nothing.
 func (m *Manager) Start(ctx context.Context, o StartOptions) (*StartResult, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if m.task != nil && m.task.State != StateFinished {
+	if m.closed.Load() {
+		return nil, errf(503, "服务正在关闭")
+	}
+	if m.hasUnfinishedTask() {
 		return nil, errf(409, "已有未完成的任务，同一时刻只允许一个任务")
 	}
-	if o.ChunkSizeMB < 0 || (o.ChunkSizeMB > 0 && o.ChunkSizeMB < minManualChunkMB) {
-		return nil, errf(400, "分片大小至少 %d MB", minManualChunkMB)
+	// Bounded: the << 20 shift below must not overflow int64 (a huge value
+	// used to reach totalParts/make as 0 or a negative number and panic).
+	if o.ChunkSizeMB < 0 || o.ChunkSizeMB > MaxMBField || (o.ChunkSizeMB > 0 && o.ChunkSizeMB < minManualChunkMB) {
+		return nil, errf(400, "分片大小必须在 %d 到 %d MB 之间", minManualChunkMB, MaxMBField)
 	}
-	if o.ReserveMB < 0 {
-		return nil, errf(400, "预留空间不能为负数")
+	if o.ReserveMB < 0 || o.ReserveMB > MaxMBField {
+		return nil, errf(400, "预留空间必须在 0 到 %d MB 之间", MaxMBField)
 	}
 	if o.SafetyFactor < 0 || o.SafetyFactor > 1 {
 		return nil, errf(400, "安全系数必须在 0 到 1 之间")
 	}
 
+	// The probe is a network round trip (up to ~90 s on a slow upstream) and
+	// touches nothing on m: keep it out of m.mu so Status() polls, Cancel and
+	// the download goroutine keep working while it runs. Everything the probe
+	// result is combined with is re-checked under the lock below.
 	p, err := probe(ctx, m.client, o.URL, o.Headers, o.Name)
 	if err != nil {
 		return nil, err
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed.Load() {
+		return nil, errf(503, "服务正在关闭")
+	}
+	if m.task != nil && m.task.State != StateFinished {
+		return nil, errf(409, "已有未完成的任务，同一时刻只允许一个任务")
 	}
 
 	realDir, dirIndexPath, err := ResolveDir(o.Env.Idx, o.Env.UserScope, o.Dir)
@@ -360,6 +390,12 @@ func (m *Manager) Start(ctx context.Context, o StartOptions) (*StartResult, erro
 		return nil, errf(500, "写入 manifest 失败: %v", err)
 	}
 	if err := writeJSONAtomic(statePath(), t); err != nil {
+		// The manifest's presence is the D-05 name-clash signal: left behind,
+		// it would refuse every retry of the same name with 409 although no
+		// task exists.
+		if rmErr := removeManifest(realDir, t.Name); rmErr != nil {
+			logger.Warningf("[relay] remove manifest after a failed start: %v", rmErr)
+		}
 		return nil, errf(500, "写入状态文件失败: %v", err)
 	}
 	m.task = t
@@ -419,6 +455,10 @@ func (m *Manager) beginPartLocked(t *Task, env Env, part, resumeCurrent int) err
 			humanBytes(int64(free)), humanBytes(need), humanBytes(t.ReserveBytes))
 	}
 
+	// Everything below mutates the live task; restore it if the state cannot
+	// be persisted, because a "downloading" task without a goroutine answers
+	// 409 to every operation until Cancel or a restart.
+	prev := *t
 	t.State = StateDownloading
 	t.Error = nil
 	t.Retries = 0
@@ -426,6 +466,7 @@ func (m *Manager) beginPartLocked(t *Task, env Env, part, resumeCurrent int) err
 	t.ResumeCurrent = resumeCurrent
 	t.DownloadedBytes = already
 	if err := writeJSONAtomic(statePath(), t); err != nil {
+		*t = prev
 		return errf(500, "写入状态文件失败: %v", err)
 	}
 
@@ -462,6 +503,9 @@ func (m *Manager) runDownload(ctx context.Context, done chan struct{}, snapshot 
 		lastErr error
 	)
 	for attempt := 0; ; attempt++ {
+		if attempt > 0 {
+			m.syncProgressWithTmp(tmpPath, t.PartLen(part))
+		}
 		sum, lastErr = downloadPart(ctx, m.client, t, part, tmpPath, report)
 		if lastErr == nil || ctx.Err() != nil {
 			break
@@ -520,6 +564,16 @@ func (m *Manager) runDownload(ctx context.Context, done chan struct{}, snapshot 
 	}
 	m.persistLocked()
 	logger.Infof("[relay] part %d/%d ready (%s)", part, task.Total, humanBytes(task.PartLen(part)))
+}
+
+// syncProgressWithTmp re-reads how much of the part is on disk before a retry:
+// an attempt that restarts from byte 0 (.tmp removed after a 416, or longer
+// than the part) must not keep counting the bytes that were just discarded.
+func (m *Manager) syncProgressWithTmp(tmpPath string, partLen int64) {
+	info, err := os.Stat(tmpPath)
+	if err != nil || info.Size() == 0 || info.Size() > partLen {
+		m.progress.Store(0)
+	}
 }
 
 // recoverToTaskError converts a panic in the download goroutine into a task
@@ -641,28 +695,51 @@ func (m *Manager) Retry(part int, env Env) (int, error) {
 }
 
 // ChangeURL swaps the upstream URL for signed links that expired (FR-16). The
-// new link must serve a file of exactly the same size; validators are
+// new link must serve a file of exactly the same size whose validator (ETag,
+// else Last-Modified) did not change when both sides have one; validators are
 // re-recorded per D-01.
 func (m *Manager) ChangeURL(ctx context.Context, rawURL string, headers map[string]string, replaceHeaders bool, env Env) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	t := m.task
 	if t == nil {
+		m.mu.Unlock()
 		return errf(409, "没有任务")
 	}
 	if t.State == StateDownloading || t.State == StateFinished {
+		m.mu.Unlock()
 		return errf(409, "当前状态 %s 不能更换链接", t.State)
 	}
 	merged := t.Headers
 	if replaceHeaders {
 		merged = headers
 	}
-	p, err := probe(ctx, m.client, rawURL, merged, t.Name)
+	// The probe is a network round trip: run it without m.mu (the UI polls
+	// status every second in the error state this is used from) and re-validate
+	// the task under the lock afterwards.
+	name := t.Name
+	m.mu.Unlock()
+	p, err := probe(ctx, m.client, rawURL, merged, name)
 	if err != nil {
 		return err
 	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.task != t {
+		return errf(409, "任务已变化，请重试")
+	}
+	if t.State == StateDownloading || t.State == StateFinished {
+		return errf(409, "当前状态 %s 不能更换链接", t.State)
+	}
 	if p.Size != t.Size {
 		return errf(422, "新链接的文件大小 %s 与任务记录的 %s 不一致", humanBytes(p.Size), humanBytes(t.Size))
+	}
+	// A link swap is for an expired signature on the same file. When both
+	// probes carry the same validator and it differs, the file changed: the
+	// kept .tmp and the already confirmed parts belong to the old one, so
+	// continuing would pass the manifest check on a mix of two files.
+	if err := fileChanged(t, p); err != nil {
+		return err
 	}
 	t.URL = rawURL
 	if replaceHeaders {
@@ -677,6 +754,23 @@ func (m *Manager) ChangeURL(ctx context.Context, rawURL string, headers map[stri
 	}
 	m.persistLocked()
 	logger.Infof("[relay] url changed host=%s", statusHost(rawURL))
+	return nil
+}
+
+// fileChanged reports whether the new link serves a different file than the
+// one the task recorded (D-01 comparison): ETag when both sides have one,
+// otherwise Last-Modified. Without a comparable validator only the size check
+// applies.
+func fileChanged(t *Task, p *probeResult) error {
+	if t.ETag != nil && p.ETag != nil {
+		if *t.ETag != *p.ETag {
+			return errf(422, "新链接的文件已变化（ETag 不同），请重新开始任务")
+		}
+		return nil
+	}
+	if t.ETag == nil && t.LastModified != nil && p.LastModified != nil && *t.LastModified != *p.LastModified {
+		return errf(422, "新链接的文件已变化（Last-Modified 不同），请重新开始任务")
+	}
 	return nil
 }
 
@@ -703,21 +797,27 @@ func (m *Manager) Cancel(env Env) error {
 		return nil
 	}
 	if t.State != StateFinished {
+		// Cleaning up files is best effort: when the source or the directory
+		// can no longer be resolved the task must still be cancellable,
+		// otherwise the single task slot stays occupied and Start answers 409
+		// forever.
 		realDir, dirIndexPath, err := ResolveDir(env.Idx, env.UserScope, t.Dir)
-		if err != nil {
-			return err
-		}
-		_ = os.Remove(filepath.Join(realDir, t.TmpName(t.Current)))
-		for i := 1; i <= t.Total; i++ {
-			if !t.IsConfirmed(i) {
-				_ = os.Remove(filepath.Join(realDir, t.PartName(i)))
+		switch {
+		case err != nil:
+			logger.Warningf("[relay] cancel: cannot clean up files in %q: %v", t.Dir, err)
+		default:
+			_ = os.Remove(filepath.Join(realDir, t.TmpName(t.Current)))
+			for i := 1; i <= t.Total; i++ {
+				if !t.IsConfirmed(i) {
+					_ = os.Remove(filepath.Join(realDir, t.PartName(i)))
+				}
 			}
-		}
-		if err := removeManifest(realDir, t.Name); err != nil {
-			logger.Warningf("[relay] remove manifest: %v", err)
-		}
-		if err := env.Idx.RefreshDirectory(dirIndexPath, false); err != nil {
-			logger.Warningf("[relay] refresh index for %q: %v", dirIndexPath, err)
+			if err := removeManifest(realDir, t.Name); err != nil {
+				logger.Warningf("[relay] remove manifest: %v", err)
+			}
+			if err := env.Idx.RefreshDirectory(dirIndexPath, false); err != nil {
+				logger.Warningf("[relay] refresh index for %q: %v", dirIndexPath, err)
+			}
 		}
 	}
 	if err := removeState(); err != nil {

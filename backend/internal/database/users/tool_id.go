@@ -15,9 +15,16 @@ const (
 	ToolMaterialIconPicker ToolID = "materialIconPicker"
 	ToolFileWatcher        ToolID = "fileWatcher"
 	ToolActivityViewer     ToolID = "activityViewer"
+
+	// ToolRelayDownload is admin-only. It is a valid id so that a per-user
+	// toolAccess map carrying it still decodes (the frontend used to add it
+	// to every save), but it is deliberately absent from AllToolIDs: the
+	// tool-access policy does not govern admin-only tools.
+	ToolRelayDownload ToolID = "relayDownload"
 )
 
-// AllToolIDs lists every defined tool in stable catalog order.
+// AllToolIDs lists every tool governed by the tool-access policy, in stable
+// catalog order. Admin-only tools (see ToolRelayDownload) are not included.
 var AllToolIDs = []ToolID{
 	ToolSizeViewer,
 	ToolDuplicateFinder,
@@ -31,7 +38,8 @@ var AllToolIDs = []ToolID{
 func (id ToolID) Valid() bool {
 	switch id {
 	case ToolSizeViewer, ToolDuplicateFinder, ToolAdvancedSearch,
-		ToolMaterialIconPicker, ToolFileWatcher, ToolActivityViewer:
+		ToolMaterialIconPicker, ToolFileWatcher, ToolActivityViewer,
+		ToolRelayDownload:
 		return true
 	default:
 		return false

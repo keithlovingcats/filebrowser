@@ -243,7 +243,7 @@ func TestCheckValidators(t *testing.T) {
 
 func TestValidateManifest(t *testing.T) {
 	h := "3b7f1c9e2a5d8046f1e2c3d4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4"
-	ok := &Manifest{Version: 1, Size: 10 << 20, Chunk: 3 << 20, Total: 4, Hashes: []*string{&h, nil, nil, nil}}
+	ok := &Manifest{Version: 1, Size: 10 << 20, Chunk: 3 << 20, Total: 4, Hashes: []*string{&h, &h, &h, &h}}
 	if err := validateManifest(ok); err != nil {
 		t.Errorf("valid manifest rejected: %v", err)
 	}
@@ -261,6 +261,24 @@ func TestValidateManifest(t *testing.T) {
 	badHashes.Hashes = []*string{&h}
 	if err := validateManifest(&badHashes); err == nil {
 		t.Errorf("hashes length mismatch must fail")
+	}
+	// A manifest copied before the task finished has nulls: merging with it
+	// would skip the check for those parts while counting them as verified.
+	incomplete := *ok
+	incomplete.Hashes = []*string{&h, nil, &h, &h}
+	if err := validateManifest(&incomplete); err == nil {
+		t.Errorf("a null hash must fail")
+	}
+	// chunk*(total-1) must not be allowed to overflow.
+	huge := &Manifest{Version: 1, Size: 1 << 40, Chunk: 1 << 62, Total: 8, Hashes: []*string{&h, &h, &h, &h, &h, &h, &h, &h}}
+	if err := validateManifest(huge); err == nil {
+		t.Errorf("overflowing chunk*total must fail")
+	}
+	if totalParts(1<<62, 64<<20) != maxTotalParts+1 {
+		t.Errorf("a size that cannot be split within the part cap must report %d", maxTotalParts+1)
+	}
+	if totalParts(10<<20, 3<<20) != 4 || totalParts(12<<20, 3<<20) != 4 {
+		t.Errorf("totalParts must still round up")
 	}
 }
 

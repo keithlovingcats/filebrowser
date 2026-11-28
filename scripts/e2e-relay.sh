@@ -58,7 +58,11 @@ cleanup() {
 trap cleanup EXIT
 
 json() { python3 -I -c 'import sys,json; d=json.load(sys.stdin); print(eval("d"+sys.argv[1]))' "$1"; }
-sha256() { shasum -a 256 "$1" | cut -d' ' -f1; }
+# sha256sum is the Linux name, shasum -a 256 the macOS one; on Linux shasum only
+# ships with perl, so minimal images lack it. Both print "<hash>  <file>".
+sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
+}
 fail() { echo "FAIL: $*" >&2; exit 1; }
 vps_disk_usage() { docker exec "$VPS_C" du -sk /data | cut -f1; }
 

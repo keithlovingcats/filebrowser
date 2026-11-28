@@ -24,11 +24,22 @@ vi.mock("@/store/index.ts", () => ({
   getters: { isAdmin: () => false },
 }));
 
-import { availableTools, resolveHasToolAccess } from "./toolAccess.js";
+import { availableTools, normalizeUserToolAccess, resolveHasToolAccess } from "./toolAccess.js";
 
 describe("admin-only tools", () => {
   it("are visible to admins", () => {
     expect(resolveHasToolAccess("relayDownload", { isAdmin: true })).toBe(true);
+  });
+
+  it("never land in a per-user toolAccess map", () => {
+    // The backend rejects unknown tool ids with a 400, and the policy does
+    // not govern admin-only tools, so the normalized map must not carry it.
+    expect(normalizeUserToolAccess({}, [])).not.toHaveProperty("relayDownload");
+    expect(
+      normalizeUserToolAccess({ relayDownload: true, fileWatcher: false }, [])
+    ).toEqual({ fileWatcher: false });
+    const enforced = [{ toolId: "relayDownload", enabled: true, enforced: true }];
+    expect(normalizeUserToolAccess({}, enforced)).not.toHaveProperty("relayDownload");
   });
 
   it("are hidden from everyone else, even when a policy enables them", () => {

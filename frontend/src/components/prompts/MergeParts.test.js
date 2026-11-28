@@ -138,6 +138,23 @@ describe("MergeParts prompt", () => {
     expect(relayApi.merge).toHaveBeenCalledTimes(1);
   });
 
+  it("Esc or the X button on the manifest prompt unblocks the form", async () => {
+    relayApi.merge.mockRejectedValueOnce(Object.assign(new Error("no manifest"), { status: 428 }));
+    mount(items(["model.bin.part0001"]));
+    await nextTick();
+    await click(button("mergeParts.start"));
+    await vi.waitFor(() => expect(mutations.showPrompt).toHaveBeenCalled());
+    const prompt = mutations.showPrompt.mock.calls.at(-1)[0];
+    // Esc / the X button close the prompt without clicking a button; the store
+    // only runs the prompt's `cancel` hook, so that is what has to settle it.
+    expect(typeof prompt.cancel).toBe("function");
+    await prompt.cancel();
+    await nextTick();
+    expect(relayApi.merge).toHaveBeenCalledTimes(1);
+    // start() must have reached its finally: busy is off, the form is usable again.
+    expect(button("mergeParts.start").disabled).toBe(false);
+  });
+
   it("shows a hash mismatch reported by the server", async () => {
     relayApi.merge.mockResolvedValueOnce(running);
     relayApi.mergeStatus.mockResolvedValue({ ...running, state: "error", verifiedParts: 1, error: "第 2 片 SHA256 不一致" });
@@ -167,6 +184,59 @@ describe("MergeParts prompt", () => {
     relayApi.mergeStatus.mockResolvedValue({ ...running, state: "done" });
     await click(button("mergeParts.start"));
     expect(relayApi.merge.mock.calls[0][0]).toMatchObject({ deleteWhileMerging: true, deleteParts: false });
+  });
+
+  it("drops a stale poll that lands after the final one", async () => {
+    vi.useFakeTimers();
+    relayApi.merge.mockResolvedValueOnce(running);
+    let resolveStale;
+    // Poll A is sent first but answered last; poll B reports the finished merge.
+    relayApi.mergeStatus.mockImplementationOnce(() => new Promise((resolve) => { resolveStale = resolve; }));
+    relayApi.mergeStatus.mockResolvedValueOnce({ ...running, state: "done", processedBytes: 30, verifiedParts: 3 });
+    mount(items(["model.bin.part0001"]));
+    await nextTick();
+    await click(button("mergeParts.start"));
+    await vi.advanceTimersByTimeAsync(600); // A sent
+    await vi.advanceTimersByTimeAsync(500); // B sent and answered: done
+    await vi.waitFor(() => expect(text()).toContain("mergeParts.done:model.bin,30B"));
+    resolveStale({ ...running, processedBytes: 10 });
+    await nextTick();
+    await nextTick();
+    expect(text()).toContain("mergeParts.done:model.bin,30B");
+    expect(text()).not.toContain("mergeParts.failed");
+  });
+
+  it("never polls from a prompt dismissed while the merge request was in flight", async () => {
+    vi.useFakeTimers();
+    let resolveMerge;
+    relayApi.merge.mockImplementationOnce(() => new Promise((resolve) => { resolveMerge = resolve; }));
+    mount(items(["model.bin.part0001"]));
+    await nextTick();
+    await click(button("mergeParts.start"));
+    // Cancel is disabled while busy; Esc / the X button unmount the prompt instead.
+    expect(button("general.cancel").disabled).toBe(true);
+    app.unmount();
+    root.remove();
+    app = null;
+    root = null;
+    resolveMerge(running);
+    await nextTick();
+    await Promise.resolve();
+    await nextTick();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(relayApi.mergeStatus).not.toHaveBeenCalled();
+  });
+
+  it("shows the server's message, not the raw JSON body, when a poll fails", async () => {
+    vi.useFakeTimers();
+    relayApi.merge.mockResolvedValueOnce(running);
+    relayApi.mergeStatus.mockRejectedValueOnce(new Error('{"status":404,"message":"合并任务不存在"}'));
+    mount(items(["model.bin.part0001"]));
+    await nextTick();
+    await click(button("mergeParts.start"));
+    await vi.advanceTimersByTimeAsync(600);
+    expect(text()).toContain("mergeParts.failed:合并任务不存在");
+    expect(text()).not.toContain('{"status"');
   });
 
   it("closing a running merge stops polling and still reloads the listing", async () => {

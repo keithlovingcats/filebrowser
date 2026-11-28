@@ -87,6 +87,13 @@ function scanVueAndTemplates(icons) {
     'g',
   );
   const iconProp = new RegExp(`\\bicon="(${ICON_NAME})"`, 'g');
+  // addAction(list, visible, "action-name", "icon_name", label, handler): the
+  // context menu passes its icons as a positional string argument that none
+  // of the patterns below can see.
+  const addActionIcon = new RegExp(
+    `\\baddAction\\([^,]+,\\s*[^,]+,\\s*["'][^"']*["']\\s*,\\s*["'](${ICON_NAME})["']`,
+    'g',
+  );
   const ternaryIconPatterns = [
     // :icon="cond ? 'foo' : 'bar'"
     new RegExp(
@@ -115,6 +122,7 @@ function scanVueAndTemplates(icons) {
     for (const match of content.matchAll(materialTag)) addIcon(icons, match[1]);
     for (const match of content.matchAll(materialInHtml)) addIcon(icons, match[1]);
     for (const match of content.matchAll(iconProp)) addIcon(icons, match[1]);
+    for (const match of content.matchAll(addActionIcon)) addIcon(icons, match[1]);
     for (const pattern of ternaryIconPatterns) {
       for (const match of content.matchAll(pattern)) {
         addIcon(icons, match[1]);

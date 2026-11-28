@@ -17,8 +17,9 @@ const maxRedirects = 10
 // NewClient builds the HTTP client used for every upstream fetch. SSRF
 // protection (todo.md section 11, item 2) works in two layers:
 //
-//   - ValidateURL rejects non-http(s) schemes and literal private IPs before a
-//     request is even built, and CheckRedirect repeats it on every hop.
+//   - ValidateURL rejects non-http(s) schemes, embedded credentials and
+//     hostless URLs before a request is even built, and CheckRedirect repeats
+//     it on every hop (and drops the user's custom headers on a cross-host hop).
 //   - The dialer's Control hook checks the concrete IP at connect time, which
 //     is the authoritative check and defeats DNS rebinding (a hostname that
 //     resolves public first and private later never gets connected).
@@ -99,10 +100,33 @@ func checkPublicIP(ip net.IP) error {
 	return nil
 }
 
-// checkRedirect re-validates every redirect target before it is followed.
+// checkRedirect re-validates every redirect target before it is followed, and
+// keeps the user's custom headers (which may carry API keys or tokens) from
+// following a redirect to another host: net/http only strips Authorization and
+// Cookie for it.
 func checkRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= maxRedirects {
 		return fmt.Errorf("重定向超过 %d 次", maxRedirects)
 	}
-	return ValidateURL(req.Context(), req.URL)
+	if err := ValidateURL(req.Context(), req.URL); err != nil {
+		return err
+	}
+	if len(via) > 0 && req.URL.Host != via[0].URL.Host {
+		for name := range via[0].Header {
+			if !relayOwnedHeader(name) {
+				req.Header.Del(name)
+			}
+		}
+	}
+	return nil
+}
+
+// relayOwnedHeader reports whether name is set by the relay itself for every
+// hop rather than supplied by the user.
+func relayOwnedHeader(name string) bool {
+	switch http.CanonicalHeaderKey(name) {
+	case "Range", "Accept-Encoding", "User-Agent":
+		return true
+	}
+	return false
 }

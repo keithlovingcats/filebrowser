@@ -19,7 +19,7 @@
 - 实时索引与搜索、缩略图（office、视频、3D 模型）、在线预览与编辑、WebDAV
 - 可定制的分享、API Token 与 Swagger 文档
 
-官方文档：<https://filebrowserquantum.com/>。上游原始 README 的快照见 [README.upstream.md](README.upstream.md)。
+官方文档：<https://filebrowserquantum.com/>。
 
 ## 本分支做了什么
 
@@ -95,8 +95,8 @@ PLATFORM=linux/amd64 scripts/e2e-relay.sh   # 真实演练：容器 + 30 MB 小�
 
 | 端 | 文件 | 改动 |
 | --- | --- | --- |
-| 后端 | `internal/relay/`（新） | 任务管理器、探测与下载、SSRF 防护、路径与文件名、状态文件、清单、合并，47 个测试 |
-| 后端 | `internal/web/relay.go`（新） | 9 个 HTTP handler |
+| 后端 | `internal/relay/`（新） | 任务管理器、探测与下载、SSRF 防护、路径与文件名、状态文件、清单、合并，55 个测试（含 12 个 review 后的回归测试） |
+| 后端 | `internal/web/relay.go`（新） | 9 个 HTTP handler，7 个 handler 级测试（`relay_test.go`、`relay_fixes_test.go`） |
 | 后端 | `internal/web/httpRouter.go` | 一段路由（9 行） |
 | 后端 | `internal/app/wire.go`、`cmd/root.go` | 启动时 `relay.Init`，关闭时 `Close` |
 | 前端 | `views/tools/RelayDownload.vue`、`api/relay.js`（新） | 工具页与 API 封装 |
@@ -123,4 +123,3 @@ make build        # 构建前端并编译后端（嵌入前端）
 
 - [todo.md](todo.md)：需求、接口与数据契约、决策记录、测试覆盖情况、里程碑状态
 - [DEPLOY-RELAY.md](DEPLOY-RELAY.md)：VPS 与 Windows 的部署、使用、回滚、升级上游
-- [README.upstream.md](README.upstream.md)：上游 README 快照

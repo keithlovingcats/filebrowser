@@ -47,7 +47,7 @@ func waitMerge(t *testing.T, m *Manager, id string) *MergeStatus {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
-		st, err := m.MergeStatus(id)
+		st, err := m.MergeStatus(id, mergeUser)
 		if err != nil {
 			t.Fatalf("merge status: %v", err)
 		}
@@ -66,8 +66,12 @@ func newMergeManager(t *testing.T) (*Manager, *fakeIndex, string) {
 	return m, idx, root
 }
 
+// mergeUser is whoever starts every merge in these tests; only that user may
+// read the job back (MergeStatus).
+const mergeUser = "tester"
+
 func mergeOpts(idx *fakeIndex, parts []string) MergeOptions {
-	return MergeOptions{Source: "src", Dir: "/merge", Parts: parts, Env: Env{Idx: idx, UserScope: "/"}}
+	return MergeOptions{Source: "src", Dir: "/merge", Parts: parts, Username: mergeUser, Env: Env{Idx: idx, UserScope: "/"}}
 }
 
 func TestMergeHappyPath(t *testing.T) {
@@ -113,8 +117,13 @@ func TestMergeHappyPath(t *testing.T) {
 		t.Fatalf("manifest must remain: %v", err)
 	}
 	// The status stays readable until the next merge.
-	if again, err := m.MergeStatus(res.ID); err != nil || again.State != MergeDone {
+	if again, err := m.MergeStatus(res.ID, mergeUser); err != nil || again.State != MergeDone {
 		t.Fatalf("status after done: %v %+v", err, again)
+	}
+	// Someone else must not read it.
+	var re *Error
+	if _, err := m.MergeStatus(res.ID, "someone else"); !errors.As(err, &re) || re.Status != 403 {
+		t.Fatalf("another user reading the status should be 403, got %v", err)
 	}
 }
 
@@ -167,7 +176,7 @@ func TestMergeRefusesMissingParts(t *testing.T) {
 	if !errors.As(err, &re) || re.Status != 400 || !strings.Contains(re.Message, "0002") {
 		t.Fatalf("expected 400 naming part 0002, got %v", err)
 	}
-	if _, err := m.MergeStatus("any"); err == nil {
+	if _, err := m.MergeStatus("any", mergeUser); err == nil {
 		t.Fatalf("no job must exist after a refused merge")
 	}
 	if _, err := os.Stat(filepath.Join(root, "merge", "m.bin")); !errors.Is(err, os.ErrNotExist) {
@@ -341,7 +350,7 @@ func TestMergeRejectsMalformedPartLists(t *testing.T) {
 func TestMergeStatusUnknownID(t *testing.T) {
 	m, _, _ := newMergeManager(t)
 	var re *Error
-	if _, err := m.MergeStatus("nope"); !errors.As(err, &re) || re.Status != 404 {
+	if _, err := m.MergeStatus("nope", mergeUser); !errors.As(err, &re) || re.Status != 404 {
 		t.Fatalf("unknown id should be 404, got %v", err)
 	}
 }
@@ -389,7 +398,7 @@ func TestMergeRefusesWhenDiskIsShort(t *testing.T) {
 	if _, err := m.Merge(mergeOpts(idx, parts)); !errors.As(err, &re) || re.Status != 400 || !strings.Contains(re.Message, "磁盘空间不足") {
 		t.Fatalf("short disk must be refused with 400, got %v", err)
 	}
-	if _, err := m.MergeStatus("any"); err == nil {
+	if _, err := m.MergeStatus("any", mergeUser); err == nil {
 		t.Fatalf("no job must exist")
 	}
 	// Deleting parts while merging avoids the up-front space requirement (FR-28).

@@ -16,8 +16,11 @@
 #   BIND=127.0.0.1       host address to bind (use 0.0.0.0 behind a reverse proxy)
 #   DATA_DIR=./data      state: database, config.yaml (created on first run, edit freely)
 #   FILES_DIR=./files    default source directory shown in the UI
-#   ADMIN_PASSWORD       set the admin password in the generated config (first run only;
-#                        when unset the server generates one and it is printed on first start)
+#   ADMIN_PASSWORD       admin password written into the generated config.yaml as
+#                        auth.methods.password.adminPassword. The server applies that key on
+#                        EVERY start, so a password changed in the UI reverts on the next
+#                        restart until the adminPassword line is removed from config.yaml.
+#                        When unset the server generates one and prints it on the first start.
 #
 # The image is always linux/amd64, whatever the host is. On an arm64 Mac the
 # container itself then runs under emulation; build here with `build`/`save`,
@@ -101,6 +104,10 @@ ${pw_line}      signup: false
       enabled: false
 EOF
     say "generated $DATA_DIR/config.yaml"
+    if [ -n "$pw_line" ]; then
+      say "note: adminPassword in $DATA_DIR/config.yaml is re-applied on every start;"
+      say "      remove that line before changing the password in the UI"
+    fi
   fi
 }
 
